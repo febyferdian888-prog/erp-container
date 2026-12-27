@@ -88,7 +88,7 @@ export function PoVendorBills({ poId }: { poId: string }) {
   const submit = async () => {
     if (!file) return setError("Pilih file PDF tagihan dari vendor");
     if (!form.vendorInvoiceNumber.trim()) return setError("Nomor invoice vendor wajib diisi");
-    if (data.ppnPercent > 0 && form.vendorTaxInvoiceNumber.replace(/D/g, "").length !== 16) return setError("Nomor faktur pajak vendor wajib diisi (16 digit)");
+    if ((data?.ppnPercent ?? 0) > 0 && form.vendorTaxInvoiceNumber.replace(/\D/g, "").length !== 16) return setError("Nomor faktur pajak vendor wajib diisi (16 digit)");
     if (!(Number(form.totalAmount) > 0)) return setError("Isi nilai tagihan sebelum PPN");
     setBusy(true);
     setError(null);

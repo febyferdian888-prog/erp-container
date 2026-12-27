@@ -54,7 +54,7 @@ export function ScmInvoicing({ pos, onChanged }: { pos: InvoicingPo[]; onChanged
   const submit = async (po: InvoicingPo) => {
     if (!file) return setError("Pilih PDF tagihan dari vendor");
     if (!form.vendorInvoiceNumber.trim()) return setError("Nomor invoice vendor wajib diisi");
-    if (po.ppnPercent > 0 && form.vendorTaxInvoiceNumber.replace(/D/g, "").length !== 16) return setError("Nomor faktur pajak vendor wajib diisi (16 digit)");
+    if (po.ppnPercent > 0 && form.vendorTaxInvoiceNumber.replace(/\D/g, "").length !== 16) return setError("Nomor faktur pajak vendor wajib diisi (16 digit)");
     if (!(Number(form.totalAmount) > 0)) return setError("Isi nilai tagihan sebelum PPN");
     setBusy(true);
     setError(null);
