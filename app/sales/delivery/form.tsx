@@ -1,595 +1,158 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useSearchParams } from "next/navigation";
+import { Ban, RotateCcw } from "lucide-react";
+import { CustomerPicker, OrderPicker, WarehousePicker, type OrderRow } from "@/components/pickers";
+import { Field, Lines, Loaded, RecordPage, Section } from "@/components/record";
+import { goodsOf, lineTrouble, nameColumn, newGoods, partColumn, quantityColumn, unitColumn, type Goods } from "@/components/record/goods";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ArrowLeft, Plus, Trash2, Truck, Download } from "lucide-react";
-import { Attachments } from "@/components/attachments";
+import { Input, Textarea } from "@/components/ui/input";
+import { ask } from "@/lib/dialog";
+import { isoDate } from "@/lib/format";
+import { useRecords } from "@/lib/records";
+import { REMOVAL } from "@/lib/removal";
+import { useRecordForm } from "@/lib/use-record-form";
 
-interface CustomerOption {
-  id: string;
-  code: string;
-  name: string;
+interface Item {
+  partNumber: string | null;
+  description: string;
+  quantity: string;
+  unit: string | null;
+  notes?: string | null;
 }
 
-interface WarehouseOption {
+interface Delivery {
   id: string;
-  code: string;
-  name: string;
-}
-
-interface SalesOrderOption {
-  id: string;
-  soNumber: string;
-  poNumber: string;
+  companyId: string;
+  deliveryNumber: string;
   customerId: string;
   customer: { name: string };
-  items: { partNumber: string | null; description: string; quantity: string; unit: string | null }[];
+  soId: string | null;
+  salesOrder: { soNumber: string } | null;
+  invoiceId: string | null;
+  warehouseId: string | null;
+  deliveryDate: string;
+  vehicleNumber: string | null;
+  driverName: string | null;
+  shippingAddress: string | null;
+  shipmentByName: string | null;
+  acknowledgedByName: string | null;
+  receivedByName: string | null;
+  status: string;
+  notes: string | null;
+  items: Item[];
 }
 
-interface LineItem {
-  lineNumber: number;
-  partNumber: string;
-  description: string;
-  quantity: number;
-  unit: string;
+interface Order extends OrderRow {
+  items: Item[];
+}
+
+interface Line extends Goods {
   notes: string;
 }
 
-interface DeliveryFormProps {
-  deliveryId?: string;
-  companyId: string;
+const blank = (): Line => ({ ...newGoods, notes: "" });
+const COLUMNS = [partColumn<Line>(), nameColumn<Line>({ key: "notes", label: "Note" }), quantityColumn<Line>("Shipped"), unitColumn<Line>()];
+const fromOrder = (o: Order) => ({ soId: o.id, customerId: o.customerId, lines: o.items.map((i): Line => ({ ...goodsOf(i), notes: "" })) });
+const NEXT: Record<string, { to: string; label: string; done: string }> = {
+  draft: { to: "in_transit", label: "Dispatch", done: "Delivery order in transit" },
+  in_transit: { to: "delivered", label: "Arrived", done: "Goods marked as arrived" },
+  delivered: { to: "accepted", label: "Accepted by customer", done: "Goods marked as accepted by the customer" },
+};
+
+export function DeliveryForm({ id }: { id?: string }) {
+  const soId = useSearchParams().get("soId");
+  const record = useRecords<Delivery>(id ? `/api/deliveries/${id}` : null);
+  const order = useRecords<Order>(!id && soId ? `/api/sales-orders/${soId}` : null);
+  return <Loaded of={[record, order]}>{() => <Sheet record={record.data} order={order.data} />}</Loaded>;
 }
 
-const STATUS_OPTIONS = [
-  { value: "draft", label: "Draft" },
-  { value: "in_transit", label: "In Transit" },
-  { value: "delivered", label: "Delivered" },
-  { value: "accepted", label: "Accepted" },
-  { value: "cancelled", label: "Cancelled" },
-];
-
-export function DeliveryForm({ deliveryId, companyId }: DeliveryFormProps) {
-  const router = useRouter();
-  const { status } = useSession();
-  const searchParams = useSearchParams();
-  const [loading, setLoading] = useState(!!deliveryId);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [customers, setCustomers] = useState<CustomerOption[]>([]);
-  const [salesOrders, setSalesOrders] = useState<SalesOrderOption[]>([]);
-  const [warehouses, setWarehouses] = useState<WarehouseOption[]>([]);
-  const [warehouseId, setWarehouseId] = useState("");
-  const [soId, setSoId] = useState("");
-  const [deliveryNumber, setDeliveryNumber] = useState("");
-  const [sourceSoNumber, setSourceSoNumber] = useState("");
-  const [items, setItems] = useState<LineItem[]>([
-    { lineNumber: 1, partNumber: "", description: "", quantity: 0, unit: "pcs", notes: "" },
-  ]);
-
-  const [formData, setFormData] = useState({
-    customerId: "",
-    deliveryDate: new Date().toISOString().split("T")[0],
-    vehicleNumber: "",
-    driverName: "",
-    shippingAddress: "",
-    shipmentByName: "",
-    acknowledgedByName: "",
-    receivedByName: "",
-    docStatus: "draft",
-    notes: "",
+function Sheet({ record, order }: { record?: Delivery; order?: Order }) {
+  const form = useRecordForm({
+    api: "/api/deliveries",
+    list: "/sales/delivery",
+    noun: "Delivery order",
+    record,
+    make: (d) => ({
+      soId: d?.soId ?? "",
+      customerId: d?.customerId ?? "",
+      warehouseId: d?.warehouseId ?? "",
+      deliveryDate: isoDate(d?.deliveryDate ?? new Date()),
+      vehicleNumber: d?.vehicleNumber ?? "",
+      driverName: d?.driverName ?? "",
+      shippingAddress: d?.shippingAddress ?? "",
+      shipmentByName: d?.shipmentByName ?? "",
+      acknowledgedByName: d?.acknowledgedByName ?? "",
+      receivedByName: d?.receivedByName ?? "",
+      status: d?.status ?? "draft",
+      notes: d?.notes ?? "",
+      lines: d ? d.items.map((i): Line => ({ ...goodsOf(i), notes: i.notes ?? "" })) : [blank()],
+      ...(order && fromOrder(order)),
+    }),
+    body: ({ lines, ...d }) => ({
+      ...d,
+      soId: d.soId || null,
+      warehouseId: d.warehouseId || null,
+      invoiceId: record?.invoiceId ?? null,
+      items: lines.map((l, i) => ({ ...l, lineNumber: i + 1, partNumber: l.partNumber || null })),
+    }),
+    check: (d) => (!d.customerId ? "Choose the customer first." : lineTrouble(d.lines)),
   });
+  const { draft, set, bind, pick, act, busy } = form;
+  const status = record?.status ?? "draft";
+  const next = NEXT[status];
+  const cancelled = status === "cancelled";
 
-  useEffect(() => {
-    if (status === "authenticated") {
-      fetchCustomers();
-      fetchSalesOrders();
-      fetchWarehouses();
-      if (deliveryId) {
-        fetchDelivery();
-      } else {
-        setLoading(false);
-      }
-    }
-  }, [status]);
-
-  const fetchCustomers = async () => {
-    try {
-      const res = await fetch("/api/customers");
-      if (res.ok) setCustomers(await res.json());
-    } catch (err) {
-      console.error("Error fetching customers:", err);
-    }
+  const cancel = async () => {
+    const yes = await ask({
+      title: `Cancel delivery order ${record?.deliveryNumber}?`,
+      text: `Its items count as undelivered again${record?.warehouseId ? ", and the stock issued returns to the warehouse" : ""}.`,
+      confirm: "Cancel delivery order",
+      tone: "danger",
+    });
+    if (yes) act({ status: "cancelled" }, "Delivery order cancelled");
   };
-
-  const fetchWarehouses = async () => {
-    try {
-      const res = await fetch("/api/warehouses");
-      if (res.ok) setWarehouses(await res.json());
-    } catch (err) {
-      console.error("Error fetching warehouses:", err);
-    }
-  };
-
-  const fetchSalesOrders = async () => {
-    try {
-      const res = await fetch("/api/sales-orders");
-      if (res.ok) {
-        const data = await res.json();
-        setSalesOrders(data);
-        const preselect = searchParams.get("soId");
-        if (preselect && !deliveryId) {
-          const so = data.find((x: SalesOrderOption) => x.id === preselect);
-          if (so) applySo(so);
-        }
-      }
-    } catch (err) {
-      console.error("Error fetching sales orders:", err);
-    }
-  };
-
-  const fetchDelivery = async () => {
-    try {
-      const res = await fetch(`/api/deliveries/${deliveryId}`);
-      if (res.ok) {
-        const data = await res.json();
-        setDeliveryNumber(data.deliveryNumber);
-        setSourceSoNumber(data.salesOrder?.soNumber || "");
-        setWarehouseId(data.warehouseId || "");
-        setSoId(data.soId || "");
-        setFormData({
-          customerId: data.customerId,
-          deliveryDate: data.deliveryDate.split("T")[0],
-          vehicleNumber: data.vehicleNumber || "",
-          driverName: data.driverName || "",
-          shippingAddress: data.shippingAddress || "",
-          shipmentByName: data.shipmentByName || "",
-          acknowledgedByName: data.acknowledgedByName || "",
-          receivedByName: data.receivedByName || "",
-          docStatus: data.status,
-          notes: data.notes || "",
-        });
-        if (data.items?.length > 0) {
-          setItems(
-            data.items.map((item: any) => ({
-              lineNumber: item.lineNumber,
-              partNumber: item.partNumber || "",
-              description: item.description,
-              quantity: Number(item.quantity),
-              unit: item.unit || "pcs",
-              notes: item.notes || "",
-            }))
-          );
-        }
-      }
-    } catch (err) {
-      console.error("Error fetching delivery:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSoPick = (id: string) => {
-    const so = salesOrders.find((s) => s.id === id);
-    if (so) {
-      applySo(so);
-    } else {
-      setSoId("");
-      setItems([{ lineNumber: 1, partNumber: "", description: "", quantity: 0, unit: "pcs", notes: "" }]);
-    }
-  };
-
-  const applySo = (so: SalesOrderOption) => {
-    setSoId(so.id);
-    setFormData((prev) => ({ ...prev, customerId: so.customerId }));
-    setItems(
-      so.items.map((item, index) => ({
-        lineNumber: index + 1,
-        partNumber: item.partNumber || "",
-        description: item.description,
-        quantity: Number(item.quantity),
-        unit: item.unit || "pcs",
-        notes: "",
-      }))
-    );
-  };
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleItemChange = (index: number, field: string, value: any) => {
-    const newItems = [...items];
-    newItems[index] = { ...newItems[index], [field]: value };
-    setItems(newItems);
-  };
-
-  const addItem = () => {
-    const newLineNumber = Math.max(...items.map((i) => i.lineNumber), 0) + 1;
-    setItems([...items, { lineNumber: newLineNumber, partNumber: "", description: "", quantity: 0, unit: "pcs", notes: "" }]);
-  };
-
-  const removeItem = (index: number) => {
-    if (items.length > 1) {
-      setItems(items.filter((_, i) => i !== index));
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setError(null);
-
-    try {
-      if (!formData.customerId) throw new Error("Customer is required");
-      if (!items.length || !items[0].description) {
-        throw new Error("At least one line item is required");
-      }
-
-      const url = deliveryId ? `/api/deliveries/${deliveryId}` : "/api/deliveries";
-      const method = deliveryId ? "PUT" : "POST";
-
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          companyId,
-          customerId: formData.customerId,
-          soId: soId || null,
-          warehouseId: warehouseId || null,
-          deliveryDate: formData.deliveryDate,
-          vehicleNumber: formData.vehicleNumber,
-          driverName: formData.driverName,
-          shippingAddress: formData.shippingAddress,
-          shipmentByName: formData.shipmentByName,
-          acknowledgedByName: formData.acknowledgedByName,
-          receivedByName: formData.receivedByName,
-          status: formData.docStatus,
-          notes: formData.notes,
-          items: items.map((item, index) => ({
-            lineNumber: index + 1,
-            partNumber: item.partNumber || null,
-            description: item.description,
-            quantity: item.quantity,
-            unit: item.unit,
-            notes: item.notes,
-          })),
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to save delivery");
-      }
-
-      router.push("/sales/delivery");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Error saving delivery");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (loading) {
-    return <div className="text-center py-8">Loading...</div>;
-  }
 
   return (
-    <div className="max-w-5xl">
-      <div className="flex items-center justify-between mb-6">
-        <button
-          onClick={() => router.back()}
-          className="flex items-center gap-2 text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft size={18} />
-          Back to Deliveries
-        </button>
-        {deliveryId && (
-          <a href={`/api/deliveries/${deliveryId}/pdf`} target="_blank" rel="noopener noreferrer">
-            <Button type="button" variant="outline" className="gap-2">
-              <Download size={16} />
-              Download PDF
-            </Button>
-          </a>
+    <RecordPage
+      form={form}
+      title={record?.deliveryNumber ?? "New delivery order"}
+      kind={record?.salesOrder ? `Delivery order for ${record.salesOrder.soNumber}` : "Delivery order"}
+      listLabel="Delivery orders"
+      api="/api/deliveries"
+      area={["sales"]}
+      type="Delivery"
+      files
+      status={{ kind: "Delivery", value: status, onMove: record && ((to) => act({ status: to }, "Delivery order stage updated")) }}
+      actions={record && next && <Button type="button" disabled={!!busy} onClick={() => act({ status: next.to }, next.done)}>{next.label}</Button>}
+      pdf={record && `/api/deliveries/${record.id}/pdf`}
+      menu={record && [cancelled
+        ? { label: "Return to Draft", icon: RotateCcw, onSelect: () => act({ status: "draft" }, "Delivery order returned to draft"), edits: true }
+        : { label: "Cancel delivery order", icon: Ban, onSelect: cancel, edits: true }]}
+      remove={record && { rule: REMOVAL.Delivery, row: record }}
+    >
+      <Section fields>
+        {!record && (
+          <Field label="From Sales Order" hint="The customer and items are copied automatically.">
+            <OrderPicker value={draft.soId} onChange={(soId, row) => set(row ? fromOrder(row as Order) : { soId })} only={(o) => o.status !== "cancelled"} />
+          </Field>
         )}
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Truck size={20} className="text-slate-600" />
-            {deliveryId ? `Edit Delivery ${deliveryNumber}` : "Create New Delivery"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-6">
-            {error && (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-red-800 text-sm">{error}</div>
-            )}
-
-            {sourceSoNumber && (
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 text-slate-700 text-sm">
-                From Sales Order {sourceSoNumber}
-              </div>
-            )}
-
-            <div className="space-y-4 bg-slate-50 p-4 rounded-lg">
-              <h3 className="font-semibold text-slate-900">Delivery Information</h3>
-
-              <div className="grid grid-cols-3 gap-4">
-                {!deliveryId && (
-                  <div className="space-y-2">
-                    <Label htmlFor="soPick">From Sales Order (optional)</Label>
-                    <select
-                      id="soPick"
-                      value={soId}
-                      onChange={(e) => handleSoPick(e.target.value)}
-                      className="w-full h-10 px-3 rounded-md border border-slate-300 bg-white"
-                    >
-                      <option value="">No order — manual entry</option>
-                      {salesOrders.map((so) => (
-                        <option key={so.id} value={so.id}>
-                          {so.soNumber} — {so.customer.name}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="text-xs text-slate-400">Copies the order's customer and items into this delivery.</p>
-                  </div>
-                )}
-
-                <div className="space-y-2">
-                  <Label htmlFor="customerId">Customer *</Label>
-                  <select
-                    id="customerId"
-                    name="customerId"
-                    value={formData.customerId}
-                    onChange={handleChange}
-                    required
-                    disabled={!!soId}
-                    className="w-full h-10 px-3 rounded-md border border-slate-300 bg-white disabled:bg-slate-100"
-                  >
-                    <option value="">Select customer...</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} - {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="deliveryDate">Delivery Date *</Label>
-                  <Input
-                    id="deliveryDate"
-                    name="deliveryDate"
-                    type="date"
-                    value={formData.deliveryDate}
-                    onChange={handleChange}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="vehicleNumber">Vehicle Number</Label>
-                  <Input
-                    id="vehicleNumber"
-                    name="vehicleNumber"
-                    placeholder="e.g., B 1234 XYZ"
-                    value={formData.vehicleNumber}
-                    onChange={handleChange}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="driverName">Driver Name</Label>
-                  <Input
-                    id="driverName"
-                    name="driverName"
-                    value={formData.driverName}
-                    onChange={handleChange}
-                  />
-                </div>
-                {deliveryId && (
-                  <div className="space-y-2">
-                    <Label htmlFor="docStatus">Status</Label>
-                    <select
-                      id="docStatus"
-                      name="docStatus"
-                      value={formData.docStatus}
-                      onChange={handleChange}
-                      className="w-full h-10 px-3 rounded-md border border-slate-300 bg-white"
-                    >
-                      {STATUS_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="shipmentByName">Bagian Pengiriman (signatory)</Label>
-                  <Input
-                    id="shipmentByName"
-                    name="shipmentByName"
-                    value={formData.shipmentByName}
-                    onChange={handleChange}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="acknowledgedByName">Mengetahui (signatory)</Label>
-                  <Input
-                    id="acknowledgedByName"
-                    name="acknowledgedByName"
-                    value={formData.acknowledgedByName}
-                    onChange={handleChange}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="receivedByName">Nama Penerima (once confirmed)</Label>
-                  <Input
-                    id="receivedByName"
-                    name="receivedByName"
-                    placeholder="Leave blank until receipt is confirmed"
-                    value={formData.receivedByName}
-                    onChange={handleChange}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="warehouseId">Ship From Warehouse (optional)</Label>
-                <select
-                  id="warehouseId"
-                  value={warehouseId}
-                  onChange={(e) => setWarehouseId(e.target.value)}
-                  className="w-full h-10 px-3 rounded-md border border-slate-300 bg-white"
-                >
-                  <option value="">Don't update stock</option>
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.code} — {w.name}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-xs text-slate-400">
-                  Items whose part number matches a sparepart SKU are deducted from this warehouse's stock.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="shippingAddress">Shipping Address</Label>
-                <textarea
-                  id="shippingAddress"
-                  name="shippingAddress"
-                  value={formData.shippingAddress}
-                  onChange={handleChange}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-md"
-                  rows={2}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="notes">Notes</Label>
-                <textarea
-                  id="notes"
-                  name="notes"
-                  value={formData.notes}
-                  onChange={handleChange}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-md"
-                  rows={2}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-slate-900">Delivery Items</h3>
-                <Button type="button" variant="outline" size="sm" onClick={addItem} className="gap-2">
-                  <Plus size={16} />
-                  Add Item
-                </Button>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="text-left p-2 w-36">Part Number</th>
-                      <th className="text-left p-2">Description</th>
-                      <th className="text-right p-2 w-24">Qty</th>
-                      <th className="text-center p-2 w-20">Unit</th>
-                      <th className="text-left p-2 w-28">Notes</th>
-                      <th className="text-center p-2 w-12">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((item, index) => (
-                      <tr key={index} className="border-b border-slate-200">
-                        <td className="p-2">
-                          <Input
-                            value={item.partNumber}
-                            onChange={(e) => handleItemChange(index, "partNumber", e.target.value)}
-                            placeholder="-"
-                            className="border-0"
-                          />
-                        </td>
-                        <td className="p-2">
-                          <Input
-                            value={item.description}
-                            onChange={(e) => handleItemChange(index, "description", e.target.value)}
-                            placeholder="Item description"
-                            className="border-0"
-                            required
-                          />
-                        </td>
-                        <td className="p-2">
-                          <Input
-                            type="number"
-                            value={item.quantity}
-                            onChange={(e) => handleItemChange(index, "quantity", parseFloat(e.target.value) || 0)}
-                            className="border-0 text-right"
-                            min="0"
-                            step="0.01"
-                          />
-                        </td>
-                        <td className="p-2">
-                          <Input
-                            value={item.unit}
-                            onChange={(e) => handleItemChange(index, "unit", e.target.value)}
-                            placeholder="pcs"
-                            className="border-0 text-center"
-                          />
-                        </td>
-                        <td className="p-2">
-                          <Input
-                            value={item.notes}
-                            onChange={(e) => handleItemChange(index, "notes", e.target.value)}
-                            placeholder="-"
-                            className="border-0"
-                          />
-                        </td>
-                        <td className="p-2 text-center">
-                          {items.length > 1 && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => removeItem(index)}
-                              className="text-red-600 hover:bg-red-50"
-                            >
-                              <Trash2 size={16} />
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="flex gap-3 border-t pt-6">
-              <Button type="button" variant="outline" onClick={() => router.push("/sales/delivery")}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? "Saving..." : deliveryId ? "Update Delivery" : "Create Delivery"}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-      {deliveryId && <Attachments referenceType="Delivery" referenceId={deliveryId} />}
-    </div>
+        <Field label="Delivery date" required><Input {...bind("deliveryDate")} type="date" /></Field>
+        <Field label="Customer" required><CustomerPicker {...pick("customerId")} known={record?.customer.name} disabled={!!draft.soId} /></Field>
+        <Field label="From warehouse" hint="If chosen, stock of items with a registered part number goes down right away."><WarehousePicker {...pick("warehouseId")} placeholder="Do not reduce stock" /></Field>
+        <Field label="Delivery address" hint="Leave empty to use the customer's address."><Textarea {...bind("shippingAddress")} rows={2} /></Field>
+        <Field label="Vehicle number"><Input {...bind("vehicleNumber")} placeholder="B 1234 XYZ" /></Field>
+        <Field label="Driver"><Input {...bind("driverName")} /></Field>
+      </Section>
+      <Section title="Items to deliver">
+        <Lines label="Items to deliver" lines={draft.lines} onChange={(lines) => set({ lines })} columns={COLUMNS} blank={blank} addLabel="Add item" />
+      </Section>
+      <Section title="Signatures on the delivery order" fields>
+        <Field label="Shipping department"><Input {...bind("shipmentByName")} /></Field>
+        <Field label="Acknowledged by"><Input {...bind("acknowledgedByName")} /></Field>
+        <Field label="Recipient name" hint="Fill this in after the goods have actually been received."><Input {...bind("receivedByName")} /></Field>
+        <Field label="Note"><Textarea {...bind("notes")} rows={2} /></Field>
+      </Section>
+    </RecordPage>
   );
 }

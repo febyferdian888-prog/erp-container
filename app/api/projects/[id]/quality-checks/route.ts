@@ -12,15 +12,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id: projectId } = await params;
 
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
-    if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    if (!project) return NextResponse.json({ error: "Project not found. It may have been deleted." }, { status: 404 });
 
     const body = await req.json();
     const title = typeof body.title === "string" ? body.title.trim() : "";
-    if (!title) return NextResponse.json({ error: "Judul pemeriksaan wajib diisi" }, { status: 400 });
+    if (!title) return NextResponse.json({ error: "The inspection title is required" }, { status: 400 });
 
     if (body.stageId) {
       const stage = await prisma.projectStage.findUnique({ where: { id: body.stageId }, select: { projectId: true } });
-      if (!stage || stage.projectId !== projectId) return NextResponse.json({ error: "Milestone tidak ditemukan" }, { status: 400 });
+      if (!stage || stage.projectId !== projectId) return NextResponse.json({ error: "This project stage was not found. Save the project first, then try again." }, { status: 400 });
     }
 
     const count = await prisma.qualityCheck.count({ where: { projectId } });

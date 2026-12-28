@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { percentOf } from "@/lib/format";
 import { guard } from "@/lib/rbac";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -93,7 +94,7 @@ export async function GET() {
           supplierName: po.supplier?.name ?? "-",
           deliveryDate: po.deliveryDate,
           lines,
-          progress: orderedTotal > 0 ? Math.round((receivedTotal / orderedTotal) * 100) : 0,
+          progress: percentOf(receivedTotal, orderedTotal),
           draftGr: draft ? { id: draft.id, receiptNumber: draft.receiptNumber } : null,
         };
       })

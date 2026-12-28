@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
+import { linkProjectOrder } from "@/lib/project-order";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -66,20 +67,17 @@ export async function POST(req: NextRequest) {
       responsible,
       notes,
       stages,
+      soId,
     } = body;
 
     if (!companyId || !projectName || !startDate || !targetEndDate) {
       return NextResponse.json(
-        { error: "companyId, projectName, startDate, and targetEndDate are required" },
+        { error: "Enter the project name, start date, and target completion." },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.project.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const projectNumber = formatDocumentNumber("PRJ", year, count + 1);
+    const projectNumber = await nextNumber(prisma, "PRJ", companyId);
 
     const project = await prisma.project.create({
       data: {
@@ -102,7 +100,7 @@ export async function POST(req: NextRequest) {
                   stageNumber: index + 1,
                   stageName: s.stageName,
                   description: s.description,
-                  progressWeight: s.progressWeight || 100,
+                  progressWeight: s.progressWeight ?? 100,
                   status: s.status || "pending",
                 })),
               },
@@ -111,6 +109,8 @@ export async function POST(req: NextRequest) {
       },
       include: { customer: true, stages: true },
     });
+
+    if (soId) await linkProjectOrder(prisma, project.id, soId);
 
     return NextResponse.json(project, { status: 201 });
   } catch (error) {

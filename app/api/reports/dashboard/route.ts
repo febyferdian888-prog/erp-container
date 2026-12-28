@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { daysPast, isPast, thisYear, todayInJakarta } from "@/lib/due";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { loadSoProgress } from "@/lib/so-progress";
 import { entityCompanyId } from "@/lib/company-access";
@@ -12,17 +13,11 @@ const YEAR_RE = /^\d{4}$/;
 
 // Returns [start, end) for the chosen period, or null for "all" (no bound).
 function periodRange(period: string): { start: Date; end: Date | null } | null {
-  const now = new Date();
-  if (period === "month") return { start: new Date(now.getFullYear(), now.getMonth(), 1), end: null };
-  if (YEAR_RE.test(period)) {
-    const year = Number(period);
-    return { start: new Date(year, 0, 1), end: new Date(year + 1, 0, 1) };
-  }
+  const today = todayInJakarta();
+  if (period === "month") return { start: new Date(`${today.slice(0, 7)}-01`), end: null };
+  if (YEAR_RE.test(period)) return { start: new Date(`${period}-01-01`), end: new Date(`${Number(period) + 1}-01-01`) };
   const days = PERIOD_DAYS[period];
-  if (!days) return null;
-  const start = new Date(now);
-  start.setDate(start.getDate() - days);
-  return { start, end: null };
+  return days ? { start: new Date(Date.parse(today) - days * 86_400_000), end: null } : null;
 }
 
 export async function GET(req: NextRequest) {
@@ -39,7 +34,7 @@ export async function GET(req: NextRequest) {
     });
 
     if (!user?.memberships.length) {
-      return NextResponse.json({ error: "No company access" }, { status: 403 });
+      return NextResponse.json({ error: "Your account is not linked to any company yet. Ask an admin to add it in Team & roles." }, { status: 403 });
     }
 
     const accessibleCompanies = user.memberships
@@ -125,7 +120,7 @@ export async function GET(req: NextRequest) {
         select: { id: true, billNumber: true, grandTotal: true, paidAmount: true, pphAmount: true, status: true, dueDate: true, supplier: { select: { name: true } } },
       }),
       prisma.delivery.findMany({
-        where: { ...companyFilter, status: { in: ["draft", "in_transit"] }, deliveryDate: { lt: now } },
+        where: { ...companyFilter, status: { in: ["draft", "in_transit"] }, deliveryDate: { lt: new Date(todayInJakarta(now)) } },
         select: { id: true, deliveryNumber: true, status: true, deliveryDate: true, companyId: true, customer: { select: { name: true } } },
         orderBy: { deliveryDate: "asc" },
       }),
@@ -140,8 +135,8 @@ export async function GET(req: NextRequest) {
       // carries status/probability so Tahap 4B's pipeline view reuses this
       // same fetch instead of querying quotations twice.
       prisma.quotation.findMany({ where: companyFilter, select: { status: true, probability: true, items: { select: { subtotal: true } } } }),
-      prisma.salesOrder.findMany({ where: companyFilter, select: { items: { select: { subtotal: true } } } }),
-      prisma.purchaseOrder.findMany({ where: companyFilter, select: { items: { select: { subtotal: true } } } }),
+      prisma.salesOrder.findMany({ where: { ...companyFilter, status: { not: "cancelled" } }, select: { items: { select: { subtotal: true } } } }),
+      prisma.purchaseOrder.findMany({ where: { ...companyFilter, status: { not: "cancelled" } }, select: { items: { select: { subtotal: true } } } }),
       // Carries everything both the plain project totals (Tahap 1) and the
       // at-risk-margin check (Tahap 4B) need, so projects are only fetched once.
       prisma.project.findMany({
@@ -177,7 +172,7 @@ export async function GET(req: NextRequest) {
     // Best-effort: any failure here must never take down the core dashboard
     // above, so it's isolated in its own try/catch with a safe empty fallback.
     let director = {
-      pendingApprovals: [] as { id: string; documentLabel: string | null; referenceType: string; amount: number; requestedBy: string | null; createdAt: Date; companyId: string }[],
+      pendingApprovals: [] as { id: string; documentLabel: string | null; referenceType: string; amount: number; requestedByName: string | null; createdAt: Date; href: string }[],
       overdueFollowUps: [] as { id: string; number: string; customer: string; nextFollowUpAt: Date | null; href: string }[],
       atRiskProjects: [] as { id: string; projectNumber: string; projectName: string; margin: number | null; estimatedFinalCost: number; budget: number; overBudget: number }[],
       pipeline: { weightedValue: 0, openCount: 0 },
@@ -189,15 +184,18 @@ export async function GET(req: NextRequest) {
       const resolved = await Promise.all(
         pendingApprovalsRaw.map((a) => entityCompanyId(prisma, a.referenceType, a.referenceId).catch(() => null).then((companyId) => ({ a, companyId })))
       );
+      const askers = await prisma.user.findMany({ where: { id: { in: pendingApprovalsRaw.flatMap((a) => a.requestedBy ?? []) } }, select: { id: true, name: true, email: true } });
       for (const { a, companyId } of resolved) {
         if (companyId && companyIds.includes(companyId)) {
-          pendingApprovals.push({ id: a.id, documentLabel: a.documentLabel, referenceType: a.referenceType, amount: Number(a.amount || 0), requestedBy: a.requestedBy, createdAt: a.createdAt, companyId });
+          const asker = askers.find((u) => u.id === a.requestedBy);
+          const href = a.referenceType === "Quotation" ? `/sales/quotations/${a.referenceId}` : `/supply-chain/purchase-orders/${a.referenceId}`;
+          pendingApprovals.push({ id: a.id, documentLabel: a.documentLabel, referenceType: a.referenceType, amount: Number(a.amount || 0), requestedByName: asker ? asker.name || asker.email : null, createdAt: a.createdAt, href });
         }
       }
 
       const overdueFollowUps = allInvoices
-        .filter((inv) => inv.followUps[0]?.nextFollowUpAt && inv.followUps[0].nextFollowUpAt < now)
-        .map((inv) => ({ id: inv.id, number: inv.invoiceNumber, customer: inv.customer.name, nextFollowUpAt: inv.followUps[0].nextFollowUpAt, href: `/finance/collections` }));
+        .filter((inv) => isPast(inv.followUps[0]?.nextFollowUpAt, now) && computeInvoiceMoney(inv, now).balanceDue > 0.5)
+        .map((inv) => ({ id: inv.id, number: inv.invoiceNumber, customer: inv.customer.name, nextFollowUpAt: inv.followUps[0].nextFollowUpAt, href: `/finance/collections?open=${inv.id}` }));
 
       const finalProjects = allProjects.filter((p) => p.status !== "completed" && p.status !== "cancelled" && p.estimatedCostToComplete !== null);
       const projectRisk = (p: (typeof finalProjects)[number]) => {
@@ -215,13 +213,13 @@ export async function GET(req: NextRequest) {
       const atRiskProjects = finalProjects.map(projectRisk).filter((p) => (p.margin !== null && p.margin < 0) || p.overBudget > 0);
 
       const openPipelineQuotations = allQuotations.filter((q) => q.status === "draft" || q.status === "sent");
-      const openPipelineRfqCount = await prisma.rFQ.count({ where: { ...companyFilter, status: { in: ["draft", "sent"] } } });
+      const openPipelineRfqCount = await prisma.rFQ.count({ where: { ...companyFilter, status: { in: ["draft", "sent"] }, quotations: { none: { deletedAt: null, status: { notIn: ["rejected", "expired", "cancelled"] } } } } });
       const pipelineWeighted = openPipelineQuotations.reduce((s, q) => s + orderValue(q.items) * ((q.probability ?? 50) / 100), 0);
       const pipelineOpenCount = openPipelineQuotations.length + openPipelineRfqCount;
 
-      const sevenDaysOut = new Date(now.getTime() + 7 * 86400000);
+      const dueThisWeek = (date: Date | null) => { const past = daysPast(date, now); return past <= 0 && past >= -7; };
       const apDueSoon = allBills
-        .filter((b) => b.status !== "paid" && b.status !== "cancelled" && b.dueDate && b.dueDate >= now && b.dueDate < sevenDaysOut)
+        .filter((b) => b.status !== "paid" && b.status !== "cancelled" && dueThisWeek(b.dueDate))
         .map((b) => {
           const m = computeInvoiceMoney(b, now);
           return { id: b.id, number: b.billNumber, supplier: b.supplier.name, dueDate: b.dueDate, value: m.balanceDue, href: `/supply-chain/bills/${b.id}` };
@@ -247,7 +245,7 @@ export async function GET(req: NextRequest) {
     }
     // ----------------------------------------------------------------------
 
-    const currentYear = now.getFullYear();
+    const currentYear = thisYear(now);
     const earliestYear = yearBounds._min.poDate ? yearBounds._min.poDate.getFullYear() : currentYear;
     const latestYear = Math.max(currentYear, yearBounds._max.poDate ? yearBounds._max.poDate.getFullYear() : currentYear);
     const availableYears: number[] = [];
@@ -265,6 +263,9 @@ export async function GET(req: NextRequest) {
     const payablesOutstanding = billMoney
       .filter((m) => m.paymentState === "unpaid" || m.paymentState === "partial")
       .reduce((s, m) => s + m.balanceDue, 0);
+
+    // Same rule as the funnel in the sales report, so both pages show one number.
+    const sentQuotations = allQuotations.filter((q) => q.status !== "draft" && q.status !== "cancelled");
 
     const projectsByStatus: Record<string, number> = {};
     let projectsBudgetTotal = 0;
@@ -306,8 +307,8 @@ export async function GET(req: NextRequest) {
       },
       // Legacy shape, kept intact for /reports and other existing consumers.
       sales: {
-        quotationsCount: allQuotations.length,
-        quotationsValue: allQuotations.reduce((s, q) => s + orderValue(q.items), 0),
+        quotationsCount: sentQuotations.length,
+        quotationsValue: sentQuotations.reduce((s, q) => s + orderValue(q.items), 0),
         salesOrdersCount: allSalesOrders.length,
         salesOrdersValue: allSalesOrders.reduce((s, so) => s + orderValue(so.items), 0),
         invoicesCount: allInvoices.length,
@@ -344,7 +345,7 @@ export async function GET(req: NextRequest) {
           companyId: d.companyId,
           status: d.status,
           dueDate: d.deliveryDate,
-          daysLate: Math.max(0, Math.floor((now.getTime() - d.deliveryDate.getTime()) / 86400000)),
+          daysLate: daysPast(d.deliveryDate, now),
           href: `/sales/delivery/${d.id}`,
         })),
         payments: overdueInvoices

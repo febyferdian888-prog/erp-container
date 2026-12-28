@@ -67,6 +67,9 @@ export async function entityCompanyId(db: Db, entityType: string, entityId: stri
     case "Warehouse": return (await db.warehouse.findUnique({ where: { id: entityId }, select: { companyId: true } }))?.companyId ?? null;
     case "Employee": return (await db.employee.findUnique({ where: { id: entityId }, select: { companyId: true } }))?.companyId ?? null;
     case "ChartOfAccount": return (await db.chartOfAccount.findUnique({ where: { id: entityId }, select: { companyId: true } }))?.companyId ?? null;
+    case "BOM": return (await db.bOM.findUnique({ where: { id: entityId }, select: { project: { select: { companyId: true } } } }))?.project.companyId ?? null;
+    case "Leave": return (await db.leave.findUnique({ where: { id: entityId }, select: { employee: { select: { companyId: true } } } }))?.employee.companyId ?? null;
+    case "Reimbursement": return (await db.reimbursement.findUnique({ where: { id: entityId }, select: { employee: { select: { companyId: true } } } }))?.employee.companyId ?? null;
     case "JournalEntry": return (await db.journalEntry.findUnique({ where: { id: entityId }, select: { companyId: true } }))?.companyId ?? null;
     case "Company": return (await db.company.findUnique({ where: { id: entityId }, select: { id: true } }))?.id ?? null;
     case "UserMembership": return (await db.userMembership.findUnique({ where: { id: entityId }, select: { companyId: true } }))?.companyId ?? null;

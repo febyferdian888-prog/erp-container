@@ -63,9 +63,8 @@ export async function PUT(
     const body = await req.json();
     const { customerId, poNumber, poDate, deliveryDate, status, notes, items } = body;
 
-    if (items) {
-      await prisma.salesOrderItem.deleteMany({ where: { soId: id } });
-    }
+    // Lines keep their id: vendor POs and price requests point at them.
+    const own = items ? new Set((await prisma.salesOrderItem.findMany({ where: { soId: id }, select: { id: true } })).map((i) => i.id)) : new Set<string>();
 
     const salesOrder = await prisma.salesOrder.update({
       where: { id },
@@ -79,7 +78,9 @@ export async function PUT(
         ...(items
           ? {
               items: {
+                deleteMany: {},
                 create: items.map((item: any, index: number) => ({
+                  ...(own.has(item.id) ? { id: item.id } : {}),
                   lineNumber: index + 1,
                   partNumber: item.partNumber || null,
                   description: item.description,

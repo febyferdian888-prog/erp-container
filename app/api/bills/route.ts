@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
         salesOrder: { select: { id: true, soNumber: true } },
         items: true,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { billNumber: "desc" }],
     });
 
     return NextResponse.json(bills);
@@ -88,17 +88,13 @@ export async function POST(req: NextRequest) {
       });
       if (dup) {
         return NextResponse.json(
-          { error: `Invoice vendor ${vendorRef} sudah pernah diinput sebagai ${dup.billNumber}` },
+          { error: `Vendor invoice ${vendorRef} was already entered as ${dup.billNumber}` },
           { status: 400 }
         );
       }
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.bill.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const billNumber = formatDocumentNumber("BILL", year, count + 1);
+    const billNumber = await nextNumber(prisma, "BILL", companyId);
 
     const totalAmount = items.reduce(
       (sum: number, item: any) => sum + Number(item.quantity) * Number(item.unitPrice),

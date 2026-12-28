@@ -25,7 +25,7 @@ export async function renderInvoiceKwitansi(db: Db, invoiceId: string) {
     paymentDate: invoice.invoiceDate.toISOString(),
     amount: Number(invoice.grandTotal) - Number(invoice.pphAmount),
     method: "transfer",
-    description: `Pembayaran invoice ${invoice.invoiceNumber}`,
+    description: `Payment for invoice ${invoice.invoiceNumber}`,
     invoiceReferences: [invoice.invoiceNumber],
     company: {
       name: invoice.company.name,

@@ -4,9 +4,9 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
 import { userHasCompanyAccess } from "@/lib/company-access";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { parseTaxInvoiceNumber } from "@/lib/tax-invoice";
-import { expectedFromLines, refreshBillMatch } from "@/lib/three-way-match";
+import { expectedFromLines, isDpDeductionLine, refreshBillMatch } from "@/lib/three-way-match";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const po = await loadPo(id, session.user.id);
     if (!po) return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
     if (po.status === "draft" || po.status === "cancelled") {
-      return NextResponse.json({ error: "Tagihan vendor dicatat setelah PO dikirim ke vendor" }, { status: 400 });
+      return NextResponse.json({ error: "Vendor bills are recorded after the PO is sent to the vendor" }, { status: 400 });
     }
 
     const body = await req.json();
@@ -80,27 +80,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const subtotal = po.items.reduce((s, i) => s + Number(i.subtotal), 0);
       const existing = await prisma.bill.findMany({ where: { poId: id, deletedAt: null, status: { not: "cancelled" } }, select: { billKind: true, totalAmount: true } });
       if (kind === "down_payment" && existing.some((b) => b.billKind === "down_payment")) {
-        return NextResponse.json({ error: "Tagihan DP untuk PO ini sudah ada" }, { status: 400 });
+        return NextResponse.json({ error: "A DP bill for this PO already exists" }, { status: 400 });
       }
       const dpTotal = existing.filter((b) => b.billKind === "down_payment").reduce((s, b) => s + Number(b.totalAmount), 0);
       const base = kind === "down_payment" ? (subtotal * Number(po.dpPercent)) / 100 : Math.max(subtotal - dpTotal, 0);
       const totalAmount = r2(Number(body.totalAmount) > 0 ? Number(body.totalAmount) : base);
       const ppn = Number(po.ppnPercent);
       const taxAmount = r2((totalAmount * ppn) / 100);
-      const { year, start, end } = currentYearRange();
-      const count = await prisma.bill.count({ where: { companyId: po.companyId, createdAt: { gte: start, lt: end } } });
+      const billNumber = await nextNumber(prisma, "BILL", po.companyId);
       const soId = po.soId || po.sources[0]?.soId || null;
       const bill = await prisma.bill.create({
         data: {
           companyId: po.companyId, supplierId: po.supplierId, poId: po.id, soId, billKind: kind, status: "draft",
-          billNumber: formatDocumentNumber("BILL", year, count + 1), billDate: new Date(),
+          billNumber, billDate: new Date(),
           ppnPercent: ppn, totalAmount, taxAmount, grandTotal: r2(totalAmount + taxAmount),
-          notes: kind === "down_payment" ? `Uang muka (DP) untuk ${po.poNumber}` : `Tagihan vendor untuk ${po.poNumber}`,
+          notes: kind === "down_payment" ? `Down payment (DP) for ${po.poNumber}` : `Vendor bill for ${po.poNumber}`,
           createdBy: session.user.email,
           items: {
             create: [{
               lineNumber: 1, soId, unit: "lot", quantity: 1, unitPrice: totalAmount, subtotal: totalAmount,
-              description: kind === "down_payment" ? `Uang muka (DP) ${po.poNumber}` : `Tagihan ${po.poNumber}`,
+              description: kind === "down_payment" ? `Down payment (DP) ${po.poNumber}` : `Bill ${po.poNumber}`,
             }],
           },
         },
@@ -120,7 +119,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (body.action === "create_from_items") {
       const ids: string[] = Array.isArray(body.itemIds) ? body.itemIds : [];
       const lines = po.items.filter((i) => ids.includes(i.id) && Number(i.quantity) - Number(i.invoicedQty) > 0.0001);
-      if (!lines.length) return NextResponse.json({ error: "Pilih minimal satu item yang belum ditagih" }, { status: 400 });
+      if (!lines.length) return NextResponse.json({ error: "Choose at least one item that has not been billed" }, { status: 400 });
 
       const poSubtotal = po.items.reduce((sum, i) => sum + Number(i.subtotal), 0);
       const dpBills = await prisma.bill.findMany({
@@ -134,16 +133,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const totalAmount = r2(itemsSubtotal - dpDeduct);
       const ppn = Number(po.ppnPercent);
       const taxAmount = r2((totalAmount * ppn) / 100);
-      const { year, start, end } = currentYearRange();
-      const count = await prisma.bill.count({ where: { companyId: po.companyId, createdAt: { gte: start, lt: end } } });
+      const billNumber = await nextNumber(prisma, "BILL", po.companyId);
       const soId = po.soId || po.sources[0]?.soId || null;
 
       const created = await prisma.bill.create({
         data: {
           companyId: po.companyId, supplierId: po.supplierId, poId: po.id, soId, billKind: "regular", status: "draft",
-          billNumber: formatDocumentNumber("BILL", year, count + 1), billDate: new Date(),
+          billNumber, billDate: new Date(),
           ppnPercent: ppn, totalAmount, taxAmount, grandTotal: r2(totalAmount + taxAmount),
-          notes: `Tagihan vendor untuk ${po.poNumber}`,
+          notes: `Vendor bill for ${po.poNumber}`,
           createdBy: session.user.email,
           items: {
             create: [
@@ -152,7 +150,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 quantity: l.qty, unit: l.item.unit, unitPrice: Number(l.item.unitPrice), subtotal: l.amount,
               })),
               ...(dpDeduct > 0
-                ? [{ lineNumber: lineValues.length + 1, soId, description: "Dikurangi uang muka (DP) yang sudah ditagih", quantity: 1, unit: "lot", unitPrice: -dpDeduct, subtotal: -dpDeduct }]
+                ? [{ lineNumber: lineValues.length + 1, soId, description: "Less down payment (DP) already billed", quantity: 1, unit: "lot", unitPrice: -dpDeduct, subtotal: -dpDeduct }]
                 : []),
             ],
           },
@@ -165,43 +163,43 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // The vendor's document has arrived: needs the PDF on file, then the bill becomes payable.
     if (body.action === "receive") {
       const bill = await prisma.bill.findFirst({ where: { id: body.billId, poId: id, deletedAt: null } });
-      if (!bill) return NextResponse.json({ error: "Tagihan tidak ditemukan" }, { status: 404 });
-      if (bill.status !== "draft") return NextResponse.json({ error: "Tagihan ini sudah dicatat masuk" }, { status: 400 });
+      if (!bill) return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+      if (bill.status !== "draft") return NextResponse.json({ error: "This bill is already recorded as received" }, { status: 400 });
 
       const files = await prisma.attachment.count({ where: { referenceType: "Bill", referenceId: bill.id, deletedAt: null } });
-      if (files === 0) return NextResponse.json({ error: "Unggah PDF tagihan dari vendor dulu" }, { status: 400 });
+      if (files === 0) return NextResponse.json({ error: "Upload the vendor's bill PDF first" }, { status: 400 });
 
       const vendorRef = String(body.vendorInvoiceNumber || "").trim();
-      if (!vendorRef) return NextResponse.json({ error: "Nomor invoice vendor wajib diisi" }, { status: 400 });
+      if (!vendorRef) return NextResponse.json({ error: "The vendor invoice number is required" }, { status: 400 });
       const billDate = new Date(body.billDate);
-      if (Number.isNaN(billDate.getTime())) return NextResponse.json({ error: "Tanggal tagihan tidak valid" }, { status: 400 });
+      if (Number.isNaN(billDate.getTime())) return NextResponse.json({ error: "Invalid bill date" }, { status: 400 });
       const dueDate = body.dueDate ? new Date(body.dueDate) : null;
-      if (dueDate && Number.isNaN(dueDate.getTime())) return NextResponse.json({ error: "Jatuh tempo tidak valid" }, { status: 400 });
+      if (dueDate && Number.isNaN(dueDate.getTime())) return NextResponse.json({ error: "Invalid due date" }, { status: 400 });
       const totalAmount = r2(Number(body.totalAmount));
-      if (!Number.isFinite(totalAmount) || totalAmount <= 0) return NextResponse.json({ error: "Nilai tagihan harus lebih dari 0" }, { status: 400 });
+      if (!Number.isFinite(totalAmount) || totalAmount <= 0) return NextResponse.json({ error: "The bill amount must be greater than 0" }, { status: 400 });
       const ppn = Number.isFinite(Number(body.ppnPercent)) ? Math.max(Number(body.ppnPercent), 0) : Number(bill.ppnPercent);
 
       const dup = await prisma.bill.findFirst({
         where: { companyId: po.companyId, supplierId: po.supplierId, deletedAt: null, id: { not: bill.id }, vendorInvoiceNumber: { equals: vendorRef, mode: "insensitive" } },
         select: { billNumber: true },
       });
-      if (dup) return NextResponse.json({ error: `Invoice vendor ${vendorRef} sudah pernah diinput sebagai ${dup.billNumber}` }, { status: 400 });
+      if (dup) return NextResponse.json({ error: `Vendor invoice ${vendorRef} was already entered as ${dup.billNumber}` }, { status: 400 });
 
       // Faktur pajak masukan: needed to credit the PPN, so a bill with PPN does not come in without one.
       let vendorFp: string | null = null;
       const fpRaw = String(body.vendorTaxInvoiceNumber ?? "").trim();
       if (fpRaw || ppn > 0) {
         const fp = parseTaxInvoiceNumber(fpRaw);
-        if (!fp.ok) return NextResponse.json({ error: fp.error.replace("Nomor faktur pajak", "Nomor faktur pajak vendor") }, { status: 400 });
+        if (!fp.ok) return NextResponse.json({ error: fp.error.replace("Tax invoice number", "Vendor tax invoice number") }, { status: 400 });
         vendorFp = fp.value;
         const fpDup = await prisma.bill.findFirst({
           where: { companyId: po.companyId, supplierId: po.supplierId, deletedAt: null, id: { not: bill.id }, vendorTaxInvoiceNumber: vendorFp },
           select: { billNumber: true },
         });
-        if (fpDup) return NextResponse.json({ error: `Faktur pajak ${vendorFp} sudah dipakai di ${fpDup.billNumber}` }, { status: 400 });
+        if (fpDup) return NextResponse.json({ error: `Tax invoice ${vendorFp} is already used on ${fpDup.billNumber}` }, { status: 400 });
       }
       const fpDate = body.vendorTaxInvoiceDate ? new Date(body.vendorTaxInvoiceDate) : null;
-      if (fpDate && Number.isNaN(fpDate.getTime())) return NextResponse.json({ error: "Tanggal faktur pajak tidak valid" }, { status: 400 });
+      if (fpDate && Number.isNaN(fpDate.getTime())) return NextResponse.json({ error: "Invalid tax invoice date" }, { status: 400 });
 
       const taxAmount = r2((totalAmount * ppn) / 100);
       const billLines = await prisma.billItem.findMany({ where: { billId: bill.id }, orderBy: { lineNumber: "asc" } });
@@ -213,13 +211,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       } else {
         // Keep the lines in step with the vendor's invoice total: one adjustment line takes any difference.
         const linkedSum = r2(linked.reduce((sum, l) => sum + Number(l.subtotal), 0));
-        const others = billLines.filter((l) => !l.poItemId && !/uang muka|penyesuaian/i.test(l.description));
+        const others = billLines.filter((l) => !l.poItemId && !isDpDeductionLine(l.description));
         const base = linkedSum + others.reduce((sum, l) => sum + Number(l.subtotal), 0);
         const diff = r2(totalAmount - base);
-        await prisma.billItem.deleteMany({ where: { billId: bill.id, poItemId: null, description: { in: billLines.filter((l) => !l.poItemId && /uang muka|penyesuaian/i.test(l.description)).map((l) => l.description) } } });
+        await prisma.billItem.deleteMany({ where: { billId: bill.id, poItemId: null, description: { in: billLines.filter((l) => !l.poItemId && isDpDeductionLine(l.description)).map((l) => l.description) } } });
         if (Math.abs(diff) > 0.005) {
           await prisma.billItem.create({
-            data: { billId: bill.id, lineNumber: Math.max(...billLines.map((l) => l.lineNumber)) + 1, description: "Penyesuaian dengan invoice vendor (potongan DP / selisih)", quantity: 1, unit: "lot", unitPrice: diff, subtotal: diff, soId: bill.soId },
+            data: { billId: bill.id, lineNumber: Math.max(...billLines.map((l) => l.lineNumber)) + 1, description: "Adjustment to the vendor invoice (DP deduction / difference)", quantity: 1, unit: "lot", unitPrice: diff, subtotal: diff, soId: bill.soId },
           });
         }
         for (const l of linked) {
@@ -241,7 +239,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ ok: true, match: match ? { status: match.status, note: match.note } : null });
     }
 
-    return NextResponse.json({ error: "Aksi tidak dikenal" }, { status: 400 });
+    return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
     console.error("POST /api/purchase-orders/[id]/bills error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

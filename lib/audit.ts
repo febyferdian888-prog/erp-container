@@ -138,7 +138,7 @@ export function installAudit(client: PrismaClient) {
           action = "UPDATE";
           oldValue = changedOld;
           newValue = changedNew;
-          if (itemsTouched) description = "Item diubah";
+          if (itemsTouched) description = "Items changed";
         }
       }
 

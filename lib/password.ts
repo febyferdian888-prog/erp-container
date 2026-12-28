@@ -1,10 +1,10 @@
 export const MIN_PASSWORD_LENGTH = 8;
 
 export function passwordProblem(password: string, email?: string | null): string | null {
-  if (password.length < MIN_PASSWORD_LENGTH) return `Password minimal ${MIN_PASSWORD_LENGTH} karakter`;
-  if (password.length > 72) return "Password maksimal 72 karakter";
-  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return "Password harus mengandung huruf dan angka";
-  if (email && password.toLowerCase() === email.toLowerCase()) return "Password tidak boleh sama dengan email";
+  if (password.length < MIN_PASSWORD_LENGTH) return `The password needs at least ${MIN_PASSWORD_LENGTH} characters`;
+  if (password.length > 72) return "The password can have at most 72 characters";
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return "The password must contain letters and numbers";
+  if (email && password.toLowerCase() === email.toLowerCase()) return "The password cannot be the same as the email";
   return null;
 }
 

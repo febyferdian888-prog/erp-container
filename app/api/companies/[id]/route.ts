@@ -25,12 +25,12 @@ export async function GET(
 
     const { id } = await params;
     if (!(await assertMembership(session.user.email, id))) {
-      return NextResponse.json({ error: "No access" }, { status: 403 });
+      return NextResponse.json({ error: "You are not a member of this company" }, { status: 403 });
     }
 
     const company = await prisma.company.findUnique({ where: { id } });
     if (!company) {
-      return NextResponse.json({ error: "Company not found" }, { status: 404 });
+      return NextResponse.json({ error: "This company was not found. It may have been deleted." }, { status: 404 });
     }
 
     return NextResponse.json(company);
@@ -53,7 +53,7 @@ export async function PUT(
 
     const { id } = await params;
     if (!(await assertMembership(session.user.email, id))) {
-      return NextResponse.json({ error: "No access" }, { status: 403 });
+      return NextResponse.json({ error: "You are not a member of this company" }, { status: 403 });
     }
 
     const body = await req.json();
@@ -71,7 +71,12 @@ export async function PUT(
       bankAccount,
       bankName,
       currency,
+      signatoryName,
+      signatoryTitle,
     } = body;
+    if (name !== undefined && !String(name).trim()) {
+      return NextResponse.json({ error: "The company name is required" }, { status: 400 });
+    }
 
     const company = await prisma.company.update({
       where: { id },
@@ -89,6 +94,8 @@ export async function PUT(
         bankAccount,
         bankName,
         currency,
+        signatoryName,
+        signatoryTitle,
       },
     });
 

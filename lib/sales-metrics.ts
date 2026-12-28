@@ -14,6 +14,6 @@
  * consumers call loadSoProgress()/deriveSoProgress() directly and filter on
  * `progress.key !== "done"` rather than importing a status list from here.
  */
-export const ACTIVE_ORDER_VALUE_LABEL = "Nilai pesanan aktif";
+export const ACTIVE_ORDER_VALUE_LABEL = "Active order value";
 export const ACTIVE_ORDER_VALUE_HINT =
-  "Total nilai pesanan yang belum selesai (progres: perlu diproses purchasing, menunggu barang, siap kirim, kirim sebagian, menunggu invoice, atau waiting delivery). Tidak termasuk pesanan yang sudah selesai atau dibatalkan.";
+  "Total value of unfinished orders (progress: needs purchasing, awaiting goods, ready to ship, partly shipped, awaiting invoice, or awaiting delivery). Completed and cancelled orders are not included.";

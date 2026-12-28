@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { namesOf } from "@/lib/people";
 import { guard } from "@/lib/rbac";
 
 export async function GET(
@@ -25,10 +26,11 @@ export async function GET(
     });
 
     if (!bom) {
-      return NextResponse.json({ error: "BOM not found" }, { status: 404 });
+      return NextResponse.json({ error: "BOM not found. It may have been deleted." }, { status: 404 });
     }
 
-    return NextResponse.json(bom);
+    const nameOf = await namesOf([bom.approvedBy]);
+    return NextResponse.json({ ...bom, approvedBy: nameOf(bom.approvedBy) });
   } catch (error) {
     console.error("GET /api/boms/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

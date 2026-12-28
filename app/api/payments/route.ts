@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcInvoiceStatus } from "@/lib/workflow";
 import { syncJournal } from "@/lib/accounting";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 import { referenceCompanyId, userHasCompanyAccess } from "@/lib/company-access";
 
@@ -28,9 +28,9 @@ export async function GET(req: NextRequest) {
     const companyIds = user.memberships.map((m: any) => m.companyId);
 
     const payments = await prisma.payment.findMany({
-      where: { companyId: { in: companyIds } },
+      where: { companyId: { in: companyIds }, supplierId: null },
       include: { customer: { select: { name: true } } },
-      orderBy: { paymentDate: "desc" },
+      orderBy: [{ paymentDate: "desc" }, { paymentNumber: "desc" }],
     });
 
     return NextResponse.json(payments);
@@ -67,10 +67,10 @@ export async function POST(req: NextRequest) {
     }
     const amountNum = Number(amount);
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      return NextResponse.json({ error: "Jumlah pembayaran harus lebih dari 0" }, { status: 400 });
+      return NextResponse.json({ error: "The payment amount must be greater than 0" }, { status: 400 });
     }
     if (!paymentDate || Number.isNaN(new Date(paymentDate).getTime())) {
-      return NextResponse.json({ error: "Tanggal pembayaran tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid payment date" }, { status: 400 });
     }
     if (customerId && !(await prisma.customer.findFirst({ where: { id: customerId, companyId }, select: { id: true } }))) {
       return NextResponse.json({ error: "Customer does not belong to this company" }, { status: 400 });
@@ -81,11 +81,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.payment.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const paymentNumber = formatDocumentNumber("KW", year, count + 1);
+    const paymentNumber = await nextNumber(prisma, "KW", companyId);
 
     const payment = await prisma.$transaction(async (tx) => {
       const created = await tx.payment.create({

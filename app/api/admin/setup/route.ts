@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
 
     const company = await prisma.company.create({
       data: {
-        name: "PT. Anda",
+        name: "PT. Your Company",
         code: "PT-A",
         description: "Container Procurement and Fabrication",
         isActive: true,
@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
     const supplier1 = await prisma.supplier.create({
       data: {
         companyId: company.id,
-        name: "PT. Supplier Utama",
+        name: "PT. Main Supplier",
         code: "SUP001",
         email: "supplier1@example.com",
         phone: "+6281234567890",
@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
     const customer1 = await prisma.customer.create({
       data: {
         companyId: company.id,
-        name: "PT. Customer Besar",
+        name: "PT. Big Customer",
         code: "CUST001",
         email: "customer1@example.com",
         phone: "+6281234567891",
@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(
       {
-        message: "Database initialized successfully. Simpan password admin ini sekarang, tidak akan ditampilkan lagi.",
+        message: "Database initialized successfully. Save this admin password now, it will not be shown again.",
         adminPassword: initialPassword,
         data: {
           company: company.name,

@@ -1,142 +1,126 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
-import { DashboardLayout } from "@/components/dashboard-layout";
+import { useState } from "react";
+import { Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { TableSkeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/state";
+import { WorkPage } from "@/components/work";
+import { daysPast, tanggalJam } from "@/lib/format";
+import { useRecords } from "@/lib/records";
+import { toast } from "@/lib/toast";
+
+interface Dataset {
+  key: string;
+  label: string;
+  group: string;
+  /** Can be cut to a period. */
+  dated: boolean;
+}
 
 interface Listing {
   canBackup: boolean;
   lastBackup: { at: string; by: string } | null;
-  datasets: { key: string; label: string; group: string; dated: boolean }[];
+  datasets: Dataset[];
 }
 
-const btn = "border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
-const field = "h-9 border border-slate-300 bg-white px-2 text-sm";
+const ALL = "all";
+const REMIND_AFTER = 30;
+
+async function save(dataset: string, period: { from: string; to: string }) {
+  const query = new URLSearchParams({ dataset });
+  if (period.from) query.set("from", period.from);
+  if (period.to) query.set("to", period.to);
+  const res = await fetch(`/api/export?${query}`);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `The server could not prepare the file (code ${res.status}). Try again shortly.`);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `erp-mda-${dataset}.xlsx`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function BackupPage() {
-  const { status } = useSession();
-  const router = useRouter();
-  const [data, setData] = useState<Listing | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const { data, error, reload } = useRecords<Listing>("/api/export?list=1");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [now, setNow] = useState<number | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const reversed = !!from && !!to && from > to;
 
-  const load = () =>
-    fetch("/api/export?list=1")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((listing: Listing) => {
-        setData(listing);
-        setNow(Date.now());
-      })
-      .catch(() => setError("Gagal memuat daftar data"));
-
-  useEffect(() => {
-    if (status === "unauthenticated") router.push("/auth/login");
-    if (status === "authenticated") load();
-  }, [status, router]);
-
-  const download = async (key: string, dated: boolean) => {
+  const download = async (key: string) => {
     setBusy(key);
-    setError(null);
     try {
-      const p = new URLSearchParams({ dataset: key });
-      if (dated && from) p.set("from", from);
-      if (dated && to) p.set("to", to);
-      const res = await fetch(`/api/export?${p}`);
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "Gagal mengunduh");
-      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `${key}.xlsx`;
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      a.click();
-      URL.revokeObjectURL(url);
-      if (key === "all") load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal mengunduh");
-    } finally {
-      setBusy(null);
+      await save(key, key === ALL ? { from: "", to: "" } : { from, to });
+      if (key === ALL) reload();
+    } catch (reason) {
+      toast.error((reason as Error).message);
     }
+    setBusy(null);
   };
 
-  const groups = data ? [...new Set(data.datasets.map((d) => d.group))] : [];
-  const daysSince = data?.lastBackup && now !== null ? Math.floor((now - new Date(data.lastBackup.at).getTime()) / 86400000) : null;
+  const groups = [...new Set(data?.datasets.map((d) => d.group))];
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
-        <div>
-          <Link href="/settings" className="text-sm text-slate-500 hover:text-slate-900">← Pengaturan</Link>
-          <h1 className="mt-2 text-3xl font-bold text-slate-900">Backup dan ekspor data</h1>
-          <p className="mt-1 text-slate-600">Salinan data Anda dalam Excel, di luar Supabase.</p>
-        </div>
+    <WorkPage title="Download data" sub="Every download is an Excel file and is recorded in the audit log." size="narrow">
+      {!data && <section className="panel">{error ? <ErrorState text={error} onRetry={reload} /> : <TableSkeleton rows={6} cols={3} />}</section>}
 
-        {error && <div className="border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
-
-        {data?.canBackup && (
-          <section className="border border-slate-200 bg-white p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="max-w-xl">
-                <h2 className="text-lg font-semibold text-slate-900">Backup lengkap</h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Satu file Excel berisi semua data bisnis: customer, vendor, sparepart dan stok, seluruh dokumen penjualan dan pembelian
-                  beserta itemnya, invoice, pembayaran, jurnal, proyek, HR, audit log, dan daftar tim. Satu lembar per jenis data.
-                </p>
-                <p className={`mt-2 text-sm ${daysSince === null || daysSince > 30 ? "text-brand" : "text-slate-500"}`}>
-                  {data.lastBackup
-                    ? `Backup terakhir: ${new Date(data.lastBackup.at).toLocaleString("id-ID")} oleh ${data.lastBackup.by} (${daysSince === 0 ? "hari ini" : `${daysSince} hari lalu`}).`
-                    : "Belum pernah ada backup lengkap dari aplikasi ini."}
-                  {(daysSince === null || daysSince > 30) && " Disarankan sebulan sekali."}
-                </p>
-              </div>
-              <button className="bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50" disabled={busy !== null} onClick={() => download("all", false)}>
-                {busy === "all" ? "Menyiapkan file…" : "Unduh backup (.xlsx)"}
-              </button>
+      {data?.canBackup && (
+        <section className="panel" aria-label="Full backup">
+          <div className="panel-head">
+            <div className="min-w-0">
+              <h2 className="panel-title">Full backup</h2>
+              <p className="panel-note">One file with all data, one sheet for each data type.</p>
             </div>
-            <ul className="mt-4 list-disc space-y-1 pl-5 text-xs text-slate-500">
-              <li>File ini untuk arsip dan dibaca ulang di Excel. Bukan untuk dipulihkan otomatis ke ERP.</li>
-              <li>Isi file lampiran (PDF, foto) dan password pengguna tidak ikut. Lampiran hanya tercatat sebagai daftar.</li>
-              <li>Simpan di tempat terpisah dari komputer kerja, dan perlakukan sebagai dokumen rahasia karena berisi data keuangan dan HR.</li>
-            </ul>
-          </section>
-        )}
+            <Button disabled={!!busy} aria-busy={busy === ALL} onClick={() => void download(ALL)}><Download aria-hidden="true" />{busy === ALL ? "Preparing…" : "Download backup"}</Button>
+          </div>
+          <div className="panel-body"><LastBackup of={data.lastBackup} /></div>
+          <p className="panel-hint">Attachment contents and passwords are not included. This file holds prices and customer data, so keep it where only authorised people can open it. Restoring data from it must be done by the system administrator.</p>
+        </section>
+      )}
 
-        <section className="border border-slate-200 bg-white">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 px-5 py-3">
-            <div>
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Ekspor per jenis data</h2>
-              <p className="mt-0.5 text-xs text-slate-400">Yang tampil sesuai peran Anda. Periode berlaku untuk dokumen bertanda tanggal.</p>
-            </div>
-            <div className="flex gap-3">
-              <label className="text-xs text-slate-500">Dari <input type="date" className={`${field} ml-1`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-              <label className="text-xs text-slate-500">Sampai <input type="date" className={`${field} ml-1`} value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      {data && groups.length > 0 && (
+        <section className="panel" aria-label="One data type">
+          <div className="panel-head">
+            <div className="min-w-0">
+              <h2 className="panel-title">One data type</h2>
+              <p className="panel-note">Leave the dates empty to download everything. Customers, vendors, items, and HR data are not limited by date.</p>
             </div>
           </div>
-          {!data && !error && <p className="px-5 py-6 text-sm text-slate-400">Memuat…</p>}
-          {groups.map((g) => (
-            <div key={g} className="border-b border-slate-100 last:border-0">
-              <p className="bg-slate-50 px-5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{g}</p>
-              <ul className="divide-y divide-slate-100">
-                {data!.datasets.filter((d) => d.group === g).map((d) => (
-                  <li key={d.key} className="flex items-center justify-between gap-4 px-5 py-2.5">
-                    <span className="text-sm text-slate-800">
-                      {d.label}
-                      {d.dated && (from || to) && <span className="ml-2 text-xs text-slate-400">dengan periode</span>}
-                    </span>
-                    <button className={btn} disabled={busy !== null} onClick={() => download(d.key, d.dated)}>
-                      {busy === d.key ? "Menyiapkan…" : "Unduh"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+          <div className="filters">
+            <label className="filter-date">From<Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
+            <label className="filter-date">To<Input type="date" value={to} min={from || undefined} aria-invalid={reversed} onChange={(e) => setTo(e.target.value)} /></label>
+            {reversed && <p className="text-danger" role="alert">The end date is earlier than the start date.</p>}
+          </div>
+          <dl className="sets">
+            {groups.map((group) => (
+              <div key={group}>
+                <dt>{group}</dt>
+                <dd>
+                  {data.datasets.filter((d) => d.group === group).map((d) => (
+                    <Button key={d.key} variant="outline" disabled={!!busy || reversed} aria-busy={busy === d.key} onClick={() => void download(d.key)}>
+                      <Download aria-hidden="true" />{busy === d.key ? "Preparing…" : d.label}
+                    </Button>
+                  ))}
+                </dd>
+              </div>
+            ))}
+          </dl>
         </section>
-      </div>
-    </DashboardLayout>
+      )}
+    </WorkPage>
+  );
+}
+
+function LastBackup({ of: last }: { of: Listing["lastBackup"] }) {
+  const old = !last || daysPast(last.at) > REMIND_AFTER;
+  return (
+    <p className="note" data-tone={old ? "warning" : "success"}>
+      <span>
+        {last ? `Last downloaded ${tanggalJam(last.at)} by ${last.by}.` : "Never downloaded."}
+        {old && " Save a new backup once a month."}
+      </span>
+    </p>
   );
 }

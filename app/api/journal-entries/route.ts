@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     const entries = await prisma.journalEntry.findMany({
       where: { companyId: { in: companyIds } },
       include: { lines: true },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { entryNumber: "desc" }],
     });
 
     return NextResponse.json(entries);
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !entryDate || !lines?.length) {
       return NextResponse.json(
-        { error: "companyId, entryDate, and at least one line are required" },
+        { error: "Enter the journal date and at least one line." },
         { status: 400 }
       );
     }
@@ -60,16 +60,12 @@ export async function POST(req: NextRequest) {
     const totalCredit = lines.reduce((sum: number, l: any) => sum + Number(l.creditAmount || 0), 0);
     if (Math.round(totalDebit * 100) !== Math.round(totalCredit * 100)) {
       return NextResponse.json(
-        { error: `Journal entry is not balanced: debit ${totalDebit} vs credit ${totalCredit}` },
+        { error: `The journal does not balance: debit ${totalDebit.toLocaleString("id-ID")}, credit ${totalCredit.toLocaleString("id-ID")}.` },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.journalEntry.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const entryNumber = formatDocumentNumber("JE", year, count + 1);
+    const entryNumber = await nextNumber(prisma, "JE", companyId);
 
     const entry = await prisma.journalEntry.create({
       data: {

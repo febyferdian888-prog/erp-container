@@ -12,12 +12,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id: projectId, qcId } = await params;
 
     const qc = await prisma.qualityCheck.findUnique({ where: { id: qcId } });
-    if (!qc || qc.projectId !== projectId) return NextResponse.json({ error: "Quality check not found" }, { status: 404 });
+    if (!qc || qc.projectId !== projectId) return NextResponse.json({ error: "This inspection was not found. It may have been deleted." }, { status: 404 });
 
     const body = await req.json();
     const result = body.result;
     if (!["pending", "passed", "failed", "rework"].includes(result)) {
-      return NextResponse.json({ error: "Hasil tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid result" }, { status: 400 });
     }
 
     const updated = await prisma.qualityCheck.update({

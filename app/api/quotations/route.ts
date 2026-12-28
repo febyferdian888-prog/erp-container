@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
         customer: { select: { id: true, name: true } },
         items: { select: { id: true, lineNumber: true, subtotal: true } },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { number: "desc" }],
     });
 
     const quotationsWithTotals = quotations.map((q: any) => {
@@ -106,14 +106,14 @@ export async function POST(req: NextRequest) {
         where: { companyId_number: { companyId, number: quotationNumber } },
       });
       if (existing) {
-        return NextResponse.json({ error: "Quotation number already exists" }, { status: 400 });
+        return NextResponse.json({ error: "This quotation number is already used." }, { status: 400 });
       }
     }
 
     if (rfqId) {
       const rfq = await prisma.rFQ.findUnique({ where: { id: rfqId }, select: { companyId: true } });
       if (!rfq || rfq.companyId !== companyId) {
-        return NextResponse.json({ error: "RFQ tidak ditemukan untuk perusahaan ini" }, { status: 400 });
+        return NextResponse.json({ error: "RFQ not found for this company" }, { status: 400 });
       }
     }
 

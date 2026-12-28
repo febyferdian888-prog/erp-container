@@ -15,7 +15,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const { status, resolutionNotes } = await req.json();
     if (!["open", "resolved", "rejected"].includes(status)) {
-      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+      return NextResponse.json({ error: "Unknown claim status." }, { status: 400 });
     }
 
     const claim = await prisma.supplierClaim.update({

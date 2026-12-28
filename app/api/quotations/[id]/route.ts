@@ -6,6 +6,7 @@ import { ApprovalRequiredError, assertReleaseAllowed } from "@/lib/approval";
 import { guard } from "@/lib/rbac";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { QuotationPdfDocument, QuotationPdfData } from "@/lib/quotation-pdf";
+import { itemsMissing } from "@/lib/items-sent";
 
 export async function GET(
   req: NextRequest,
@@ -80,6 +81,7 @@ export async function PUT(
     }
 
     const body = await req.json();
+    { const refused = itemsMissing(body); if (refused) return refused; }
     const { items, ...quotationData } = body;
 
     const sub = (items || []).reduce((sum: number, i: any) => sum + Number(i.subtotal || 0), 0);
@@ -92,11 +94,6 @@ export async function PUT(
       throw e;
     }
 
-    // Delete old items and create new ones
-    await prisma.quotationItem.deleteMany({
-      where: { quotationId: id },
-    });
-
     const updated = await prisma.quotation.update({
       where: { id },
       data: {
@@ -106,6 +103,7 @@ export async function PUT(
         ...(quotationData.targetCloseDate ? { targetCloseDate: new Date(quotationData.targetCloseDate) } : {}),
         ...(quotationData.nextFollowUpAt ? { nextFollowUpAt: new Date(quotationData.nextFollowUpAt) } : {}),
         items: {
+          deleteMany: {},
           create: (items || []).map((item: any) => ({
             lineNumber: item.lineNumber,
             partNumber: item.partNumber,
@@ -163,7 +161,7 @@ export async function PUT(
         })),
       };
       const buffer = await renderToBuffer(QuotationPdfDocument({ data: pdfData }));
-      const fileName = `${updated.number}-terkirim.pdf`;
+      const fileName = `${updated.number}-sent.pdf`;
       await prisma.attachment.create({
         data: {
           referenceType: "Quotation",

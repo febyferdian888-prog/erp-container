@@ -39,6 +39,10 @@ export interface PoStage {
   tone: "slate" | "amber" | "blue" | "indigo" | "green" | "red";
   dpBill?: { id: string; billNumber: string; status: string; grandTotal: number; paidAmount: number } | null;
   approval?: "not_required" | "none" | "pending" | "approved" | "rejected";
+  /** Draft goods receipt waiting for someone to check what arrived. */
+  receiptId?: string | null;
+  /** First received bill that is not fully paid. */
+  payableId?: string | null;
   dpPercent?: number;
   payment?: { poTotal: number; billed: number; paid: number; unpaid: number };
 }
@@ -57,9 +61,9 @@ const idrText = (n: number) => "Rp" + Math.round(n).toLocaleString("id-ID");
 
 function paymentStage(base: { dpBill: PoStage["dpBill"] }, unpaid: number): PoStage {
   if (unpaid > 0.5) {
-    return { ...base, key: "awaiting_payment", label: "Menunggu pelunasan", next: `Finance membayar sisa tagihan ${idrText(unpaid)}`, action: null, tone: "amber" };
+    return { ...base, key: "awaiting_payment", label: "Awaiting final payment", next: `Finance pays the remaining ${idrText(unpaid)}`, action: null, tone: "amber" };
   }
-  return { ...base, key: "paid", label: "Lunas", next: "-", action: null, tone: "green" };
+  return { ...base, key: "paid", label: "Paid", next: "-", action: null, tone: "green" };
 }
 
 export function derivePoStage(f: Facts): PoStage {
@@ -68,34 +72,34 @@ export function derivePoStage(f: Facts): PoStage {
   const dpPaid = !!dpBill && !dpWaiting && dpBill.paidAmount + 0.5 >= dpBill.grandTotal;
   const base = { dpBill };
 
-  if (f.status === "cancelled") return { ...base, key: "cancelled", label: "Dibatalkan", next: "-", action: null, tone: "red" };
+  if (f.status === "cancelled") return { ...base, key: "cancelled", label: "Cancelled", next: "-", action: null, tone: "red" };
 
   if (f.status === "draft") {
-    if (f.approval === "pending") return { ...base, key: "awaiting_approval", label: "Menunggu persetujuan", next: "Menunggu direktur menyetujui", action: null, tone: "amber" };
+    if (f.approval === "pending") return { ...base, key: "awaiting_approval", label: "Waiting for approval", next: "Waiting for the director's approval", action: null, tone: "amber" };
     if (f.approval === "none" || f.approval === "rejected") {
-      return { ...base, key: "needs_approval", label: f.approval === "rejected" ? "Persetujuan ditolak" : "Draft", next: f.approval === "rejected" ? "Perbaiki PO lalu ajukan persetujuan lagi" : "Ajukan persetujuan direktur", action: "request_approval", tone: f.approval === "rejected" ? "red" : "slate" };
+      return { ...base, key: "needs_approval", label: f.approval === "rejected" ? "Approval rejected" : "Draft", next: f.approval === "rejected" ? "Correct the PO, then request approval again" : "Request the director's approval", action: "request_approval", tone: f.approval === "rejected" ? "red" : "slate" };
     }
-    return { ...base, key: "approved", label: "Disetujui", next: "Kirim PO ke vendor", action: "send", tone: "blue" };
+    return { ...base, key: "approved", label: "Approved", next: "Send the PO to the vendor", action: "send", tone: "blue" };
   }
 
   if (f.status === "sent") {
-    if (f.dpPercent > 0 && !dpBill) return { ...base, key: "needs_dp", label: "Terkirim, butuh DP", next: `Siapkan tagihan DP ${f.dpPercent}% lalu unggah PDF dari vendor`, action: "dp_bill", tone: "amber" };
-    if (dpWaiting) return { ...base, key: "dp_awaiting_vendor_bill", label: "Menunggu tagihan DP dari vendor", next: "Saat vendor mengirim tagihan DP, unggah PDF-nya di bagian Tagihan vendor lalu tandai masuk", action: null, tone: "amber" };
-    if (dpBill && !dpPaid) return { ...base, key: "dp_pending", label: "Menunggu pembayaran DP", next: `Finance membayar tagihan DP ${dpBill.billNumber}`, action: null, tone: "amber" };
-    return { ...base, key: "awaiting_vendor", label: dpBill ? "DP dibayar, menunggu vendor" : "Terkirim ke vendor", next: "Catat konfirmasi dari vendor", action: "confirm", tone: "indigo" };
+    if (f.dpPercent > 0 && !dpBill) return { ...base, key: "needs_dp", label: "Sent, needs DP", next: `Prepare the ${f.dpPercent}% DP bill, then upload the vendor's PDF`, action: "dp_bill", tone: "amber" };
+    if (dpWaiting) return { ...base, key: "dp_awaiting_vendor_bill", label: "Awaiting the vendor's DP bill", next: "When the vendor sends the DP bill, upload its PDF under Vendor bills and mark it as received", action: null, tone: "amber" };
+    if (dpBill && !dpPaid) return { ...base, key: "dp_pending", label: "Awaiting DP payment", next: `Finance pays DP bill ${dpBill.billNumber}`, action: null, tone: "amber" };
+    return { ...base, key: "awaiting_vendor", label: dpBill ? "DP paid, awaiting vendor" : "Sent to vendor", next: "Record the vendor's confirmation", action: "confirm", tone: "indigo" };
   }
 
   if (f.status === "confirmed") {
-    if (f.dpPercent > 0 && !dpBill) return { ...base, key: "needs_dp", label: "Dikonfirmasi, butuh DP", next: `Siapkan tagihan DP ${f.dpPercent}% lalu unggah PDF dari vendor`, action: "dp_bill", tone: "amber" };
-    if (dpWaiting) return { ...base, key: "dp_awaiting_vendor_bill", label: "Menunggu tagihan DP dari vendor", next: "Saat vendor mengirim tagihan DP, unggah PDF-nya di bagian Tagihan vendor lalu tandai masuk", action: null, tone: "amber" };
-    if (dpBill && !dpPaid) return { ...base, key: "dp_pending", label: "Menunggu pembayaran DP", next: `Finance membayar tagihan DP ${dpBill.billNumber}`, action: null, tone: "amber" };
-    return { ...base, key: "awaiting_goods", label: "Menunggu barang", next: f.hasPendingGr ? "SCM cek dan konfirmasi Goods Receipt saat barang tiba" : "Catat penerimaan barang (Goods Receipt)", action: null, tone: "indigo" };
+    if (f.dpPercent > 0 && !dpBill) return { ...base, key: "needs_dp", label: "Confirmed, needs DP", next: `Prepare the ${f.dpPercent}% DP bill, then upload the vendor's PDF`, action: "dp_bill", tone: "amber" };
+    if (dpWaiting) return { ...base, key: "dp_awaiting_vendor_bill", label: "Awaiting the vendor's DP bill", next: "When the vendor sends the DP bill, upload its PDF under Vendor bills and mark it as received", action: null, tone: "amber" };
+    if (dpBill && !dpPaid) return { ...base, key: "dp_pending", label: "Awaiting DP payment", next: `Finance pays DP bill ${dpBill.billNumber}`, action: null, tone: "amber" };
+    return { ...base, key: "awaiting_goods", label: "Awaiting goods", next: f.hasPendingGr ? "Check the quantities when the goods arrive, then confirm the receipt" : "Record the goods receipt when they arrive", action: null, tone: "indigo" };
   }
 
-  if (f.status === "partial_received") return { ...base, key: "partial_received", label: "Barang datang sebagian", next: "Konfirmasi sisa barang saat tiba", action: null, tone: "indigo" };
+  if (f.status === "partial_received") return { ...base, key: "partial_received", label: "Goods partly arrived", next: "Check the remaining goods when they arrive, then confirm the receipt", action: null, tone: "indigo" };
 
   if (f.status === "received") {
-    if (!f.hasRegularBill) return { ...base, key: "needs_bill", label: "Barang diterima", next: dpBill ? "Input tagihan vendor untuk sisa pembayaran (total dikurangi DP)" : "Input tagihan vendor ke Finance", action: null, tone: "blue" };
+    if (!f.hasRegularBill) return { ...base, key: "needs_bill", label: "Goods received", next: dpBill ? "Record the vendor bill for the balance, which is the total less the DP" : "Record the vendor bill so Finance can pay", action: null, tone: "blue" };
     return paymentStage(base, f.unpaid ?? 0);
   }
 
@@ -139,7 +143,7 @@ export async function loadPoStages(db: Db, poIds: string[]): Promise<Record<stri
       hasRegularBill: po.bills.some((b) => b.billKind !== "down_payment" && b.status !== "draft"),
       hasPendingGr: po.receipts.length > 0,
       unpaid,
-    }), approval, dpPercent: Number(po.dpPercent), payment: { poTotal: Math.round(subtotal * (1 + Number(po.ppnPercent) / 100)), billed, paid, unpaid } };
+    }), approval, receiptId: po.receipts[0]?.id ?? null, payableId: received.find((b) => Number(b.grandTotal) - Number(b.paidAmount) > 0.5)?.id ?? null, dpPercent: Number(po.dpPercent), payment: { poTotal: Math.round(subtotal * (1 + Number(po.ppnPercent) / 100)), billed, paid, unpaid } };
   }
   return out;
 }

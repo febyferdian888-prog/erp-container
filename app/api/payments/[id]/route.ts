@@ -7,6 +7,8 @@ import { syncJournal } from "@/lib/accounting";
 import { guard } from "@/lib/rbac";
 import { referenceCompanyId, userHasCompanyAccess } from "@/lib/company-access";
 
+const TO_VENDOR = "This is a payment to a vendor. Open it from the Vendor payments page.";
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -23,12 +25,10 @@ export async function GET(
       include: { customer: true },
     });
 
-    if (!payment) {
+    if (!payment || !(await userHasCompanyAccess(prisma, session.user.id, payment.companyId))) {
       return NextResponse.json({ error: "Payment not found" }, { status: 404 });
     }
-    if (!(await userHasCompanyAccess(prisma, session.user.id, payment.companyId))) {
-      return NextResponse.json({ error: "Payment not found" }, { status: 404 });
-    }
+    if (payment.supplierId) return NextResponse.json({ error: TO_VENDOR }, { status: 400 });
 
     return NextResponse.json(payment);
   } catch (error) {
@@ -60,52 +60,46 @@ export async function PUT(
     if (!membership) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
+    if (payment.supplierId) return NextResponse.json({ error: TO_VENDOR }, { status: 400 });
 
     const body = await req.json();
     const { paymentDate, ...rest } = body;
     if (rest.amount !== undefined && (!Number.isFinite(Number(rest.amount)) || Number(rest.amount) <= 0)) {
-      return NextResponse.json({ error: "Jumlah pembayaran harus lebih dari 0" }, { status: 400 });
+      return NextResponse.json({ error: "The payment amount must be greater than 0" }, { status: 400 });
     }
     if (paymentDate !== undefined && Number.isNaN(new Date(paymentDate).getTime())) {
-      return NextResponse.json({ error: "Tanggal pembayaran tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid payment date" }, { status: 400 });
     }
-    const nextReferenceType = rest.referenceType ?? payment.referenceType;
-    const nextReferenceId = rest.referenceId ?? payment.referenceId;
-    if (nextReferenceType || nextReferenceId) {
-      if (nextReferenceType !== "Invoice" || !nextReferenceId || (await referenceCompanyId(prisma, nextReferenceType, nextReferenceId)) !== payment.companyId) {
-        return NextResponse.json({ error: "Invoice reference does not belong to this company" }, { status: 400 });
+    const before = payment.referenceId;
+    const after: string | null = "referenceId" in rest ? rest.referenceId || null : before;
+    if (after && (await referenceCompanyId(prisma, "Invoice", after)) !== payment.companyId) {
+      return NextResponse.json({ error: "This invoice does not belong to the same company" }, { status: 400 });
+    }
+    const amount = rest.amount === undefined ? Number(payment.amount) : Number(rest.amount);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (before !== after || amount !== Number(payment.amount)) {
+        if (before) await tx.invoice.update({ where: { id: before }, data: { paidAmount: { decrement: payment.amount } } });
+        if (after) await tx.invoice.update({ where: { id: after }, data: { paidAmount: { increment: amount } } });
+        await tx.paymentAllocation.deleteMany({ where: { paymentId: id } });
+        if (after) await tx.paymentAllocation.create({ data: { paymentId: id, invoiceId: after, amount } });
       }
-    }
-
-    if (
-      payment.referenceType === "Invoice" &&
-      payment.referenceId &&
-      rest.amount !== undefined &&
-      Number(rest.amount) !== Number(payment.amount)
-    ) {
-      const delta = Number(rest.amount) - Number(payment.amount);
-      await prisma.invoice.update({
-        where: { id: payment.referenceId },
-        data: { paidAmount: { increment: delta } },
+      return tx.payment.update({
+        where: { id },
+        data: {
+          ...rest,
+          customerId: rest.customerId || null,
+          referenceType: after ? "Invoice" : null,
+          referenceId: after,
+          paymentDate: paymentDate ? new Date(paymentDate) : undefined,
+        },
+        include: { customer: true },
       });
-      await prisma.paymentAllocation.updateMany({
-        where: { paymentId: id, invoiceId: payment.referenceId },
-        data: { amount: Number(rest.amount) },
-      });
-      await recalcInvoiceStatus(prisma, payment.referenceId);
-    }
-
-    const updated = await prisma.payment.update({
-      where: { id },
-      data: {
-        ...rest,
-        customerId: rest.customerId || null,
-        referenceType: rest.referenceType || null,
-        referenceId: rest.referenceId || null,
-        paymentDate: paymentDate ? new Date(paymentDate) : undefined,
-      },
-      include: { customer: true },
     });
+
+    // Refreshed after commit: the sync hooks skip rows still inside a transaction.
+    for (const invoiceId of new Set([before, after])) if (invoiceId) await recalcInvoiceStatus(prisma, invoiceId);
+    await syncJournal(prisma, "Payment", id);
 
     return NextResponse.json(updated);
   } catch (error) {
@@ -137,6 +131,7 @@ export async function DELETE(
     if (!membership) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
+    if (payment.supplierId) return NextResponse.json({ error: TO_VENDOR }, { status: 400 });
 
     const hasInvoiceRef = payment.referenceType === "Invoice" && !!payment.referenceId;
 

@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -55,16 +55,12 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !projectId || !title) {
       return NextResponse.json(
-        { error: "companyId, projectId, and title are required" },
+        { error: "Choose a project and enter the work." },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.workOrder.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const orderNumber = formatDocumentNumber("SPK", year, count + 1);
+    const orderNumber = await nextNumber(prisma, "SPK", companyId);
 
     const workOrder = await prisma.workOrder.create({
       data: {

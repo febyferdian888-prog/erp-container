@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
+import { withPartNumbers } from "@/lib/part-registry";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -31,13 +32,14 @@ export async function GET(req: NextRequest) {
       },
       include: {
         project: { select: { id: true, projectName: true } },
-        items: true,
+        items: { orderBy: { lineNumber: "asc" } },
         purchaseOrders: { where: { deletedAt: null }, select: { id: true, poNumber: true } },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { requestNumber: "desc" }],
     });
 
-    return NextResponse.json(purchaseRequests);
+    const items = await withPartNumbers(prisma, purchaseRequests.flatMap((r) => r.items));
+    return NextResponse.json(purchaseRequests.map((r) => ({ ...r, items: items.filter((i) => i.prId === r.id) })));
   } catch (error) {
     console.error("GET /api/purchase-requests error:", error);
     return NextResponse.json(
@@ -69,16 +71,12 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !requestDate || !items?.length) {
       return NextResponse.json(
-        { error: "companyId, requestDate, and at least one item are required" },
+        { error: "Enter the request date and at least one item." },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.purchaseRequest.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const requestNumber = formatDocumentNumber("PR", year, count + 1);
+    const requestNumber = await nextNumber(prisma, "PR", companyId);
 
     const purchaseRequest = await prisma.purchaseRequest.create({
       data: {

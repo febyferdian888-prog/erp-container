@@ -45,10 +45,10 @@ async function warehouseResolver(companyId: string) {
   const warehouses = await prisma.warehouse.findMany({ where: { companyId, deletedAt: null }, select: { id: true, code: true, name: true } });
   const def = warehouses.find((w) => w.code.toLowerCase() === "wh-01") ?? warehouses[0];
   return (text: string) => {
-    if (!text) return def ? { wh: def, error: null } : { wh: null, error: "Belum ada gudang" };
+    if (!text) return def ? { wh: def, error: null } : { wh: null, error: "No warehouse yet" };
     const k = text.toLowerCase();
     const wh = warehouses.find((w) => w.code.toLowerCase() === k || w.name.toLowerCase() === k);
-    return wh ? { wh, error: null } : { wh: null, error: `Gudang "${text}" tidak ditemukan` };
+    return wh ? { wh, error: null } : { wh: null, error: `Warehouse "${text}" not found` };
   };
 }
 
@@ -78,17 +78,17 @@ async function analyzeProducts(rows: MasterRow[], opt: ImportOptions, ctx: Ctx):
     const changes: string[] = [];
     const finish = (action: RowAction, label = str(v.name)) => a.preview.push({ row: r.row, key: sku, label, action, changes, messages });
 
-    if (!sku) { messages.push("Nomor part kosong"); finish("error"); continue; }
+    if (!sku) { messages.push("Part number missing"); finish("error"); continue; }
     const k = sku.toLowerCase();
-    if (seen.has(k)) { messages.push(`Nomor part sama dengan baris ${seen.get(k)}`); finish("error"); continue; }
+    if (seen.has(k)) { messages.push(`Same part number as row ${seen.get(k)}`); finish("error"); continue; }
     seen.set(k, r.row);
 
     const price = num(v.price);
-    if (v.priceRaw) { messages.push(`Harga tidak terbaca: "${v.priceRaw}"`); finish("error"); continue; }
-    if (price !== null && price < 0) { messages.push("Harga tidak boleh negatif"); finish("error"); continue; }
+    if (v.priceRaw) { messages.push(`Price could not be read: "${v.priceRaw}"`); finish("error"); continue; }
+    if (price !== null && price < 0) { messages.push("The price cannot be negative"); finish("error"); continue; }
     const qty = num(v.qty);
-    if (v.qtyRaw) { messages.push(`Stok tidak terbaca: "${v.qtyRaw}"`); finish("error"); continue; }
-    if (qty !== null && qty < 0) { messages.push("Stok tidak boleh negatif"); finish("error"); continue; }
+    if (v.qtyRaw) { messages.push(`Stock could not be read: "${v.qtyRaw}"`); finish("error"); continue; }
+    if (qty !== null && qty < 0) { messages.push("Stock cannot be negative"); finish("error"); continue; }
 
     const name = str(v.name);
     const unitText = str(v.unit);
@@ -100,13 +100,13 @@ async function analyzeProducts(rows: MasterRow[], opt: ImportOptions, ctx: Ctx):
     let stock: StockOp | undefined;
     if (qty !== null) {
       const { wh, error } = resolveWh(str(v.warehouse));
-      if (error || !wh) { messages.push(error || "Gudang tidak ditemukan"); finish("error"); continue; }
+      if (error || !wh) { messages.push(error || "Warehouse not found"); finish("error"); continue; }
       const current = ex ? stockOf(wh.id, ex.id) : 0;
       const target = opt.stockMode === "add" ? current + qty : qty;
       const delta = r4(target - current);
       if (delta !== 0) {
         stock = { warehouseId: wh.id, productId: ex?.id ?? null, sku, unitId: ex?.unitId ?? null, unitCode: ex?.unit.code ?? (unitText || "PCS").toUpperCase(), delta, current };
-        changes.push(`Stok ${wh.code}: ${current} → ${target}`);
+        changes.push(`Stock ${wh.code}: ${current} → ${target}`);
       }
     }
 
@@ -115,15 +115,15 @@ async function analyzeProducts(rows: MasterRow[], opt: ImportOptions, ctx: Ctx):
       let unitCode: string | undefined;
       let category: string | null | undefined;
       if (opt.updateExisting) {
-        if (name && name !== ex.name) { data.name = name; changes.push(`Nama: ${ex.name} → ${name}`); }
-        if (price !== null && price !== Number(ex.standardPrice)) { data.standardPrice = price; changes.push(`Harga: ${money(Number(ex.standardPrice))} → ${money(price)}`); }
-        if (desc && desc !== (ex.description ?? "")) { data.description = desc; changes.push("Keterangan diubah"); }
+        if (name && name !== ex.name) { data.name = name; changes.push(`Name: ${ex.name} → ${name}`); }
+        if (price !== null && price !== Number(ex.standardPrice)) { data.standardPrice = price; changes.push(`Price: ${money(Number(ex.standardPrice))} → ${money(price)}`); }
+        if (desc && desc !== (ex.description ?? "")) { data.description = desc; changes.push("Description changed"); }
         if (unitText) {
           const u = unitOf(unitText);
           if (!u || u.id !== ex.unitId) {
             unitCode = u ? u.code : unitText.toUpperCase().slice(0, 20);
             if (!u) a.newUnits.add(unitCode);
-            changes.push(`Satuan: ${ex.unit.code} → ${unitCode}`);
+            changes.push(`Unit: ${ex.unit.code} → ${unitCode}`);
           }
         }
         if (catText) {
@@ -131,25 +131,25 @@ async function analyzeProducts(rows: MasterRow[], opt: ImportOptions, ctx: Ctx):
           if (!c || c.id !== ex.categoryId) {
             category = catText;
             if (!c) a.newCategories.add(catText);
-            changes.push(`Kategori: ${ex.category?.name ?? "-"} → ${catText}`);
+            changes.push(`Category: ${ex.category?.name ?? "-"} → ${catText}`);
           }
         }
       }
-      if (!changes.length) { messages.push(opt.updateExisting ? "Tidak ada perubahan" : "Sudah ada, dilewati"); finish("skip", ex.name); continue; }
+      if (!changes.length) { messages.push(opt.updateExisting ? "No changes" : "Already exists, skipped"); finish("skip", ex.name); continue; }
       if (Object.keys(data).length || unitCode || category !== undefined) a.updateProducts.push({ id: ex.id, data, unitCode, category, stock });
       else if (stock) a.stockOnly.push(stock);
       finish("update", ex.name);
       continue;
     }
 
-    if (!name) { messages.push("Nama barang kosong"); finish("error"); continue; }
+    if (!name) { messages.push("Item name missing"); finish("error"); continue; }
     const u = unitText ? unitOf(unitText) : unitOf("PCS");
     const unitCode = u ? u.code : (unitText || "PCS").toUpperCase().slice(0, 20);
-    if (!u) { a.newUnits.add(unitCode); messages.push(`Satuan baru: ${unitCode}`); }
-    if (catText && !catOf(catText)) { a.newCategories.add(catText); messages.push(`Kategori baru: ${catText}`); }
+    if (!u) { a.newUnits.add(unitCode); messages.push(`New unit: ${unitCode}`); }
+    if (catText && !catOf(catText)) { a.newCategories.add(catText); messages.push(`New category: ${catText}`); }
     if (stock) stock.unitCode = unitCode;
     a.createProducts.push({ sku, name, unitCode, category: catText || null, price: price ?? 0, description: desc || null, stock });
-    changes.push(`Harga: ${money(price ?? 0)}`);
+    changes.push(`Price: ${money(price ?? 0)}`);
     finish("create", name);
   }
   return a;
@@ -166,7 +166,7 @@ async function analyzeCustomers(rows: MasterRow[], opt: ImportOptions, ctx: Ctx)
   const seen = new Map<string, number>();
 
   const FIELDS = ["address", "city", "province", "postalCode", "country", "phone", "email", "npwp", "description"] as const;
-  const LABEL: Record<string, string> = { address: "Alamat", city: "Kota", province: "Provinsi", postalCode: "Kode pos", country: "Negara", phone: "Telepon", email: "Email", npwp: "NPWP", description: "Keterangan" };
+  const LABEL: Record<string, string> = { address: "Address", city: "City", province: "Province", postalCode: "Postal code", country: "Country", phone: "Phone", email: "Email", npwp: "NPWP", description: "Description" };
 
   for (const r of rows) {
     const v = r.values;
@@ -177,12 +177,12 @@ async function analyzeCustomers(rows: MasterRow[], opt: ImportOptions, ctx: Ctx)
     const key = name || code;
     const finish = (action: RowAction, label = name) => a.preview.push({ row: r.row, key, label, action, changes, messages });
 
-    if (!name && !code) { messages.push("Nama customer kosong"); finish("error"); continue; }
+    if (!name && !code) { messages.push("Customer name missing"); finish("error"); continue; }
     const dupKey = code ? `c:${code.toLowerCase()}` : `n:${normName(name)}`;
-    if (seen.has(dupKey)) { messages.push(`Customer sama dengan baris ${seen.get(dupKey)}`); finish("error"); continue; }
+    if (seen.has(dupKey)) { messages.push(`Same customer as row ${seen.get(dupKey)}`); finish("error"); continue; }
     seen.set(dupKey, r.row);
     const email = str(v.email);
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) messages.push("Format email tampak salah");
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) messages.push("The email format looks wrong");
 
     const fields: Record<string, string | null> = {};
     for (const f of FIELDS) if (str(v[f])) fields[f] = str(v[f]);
@@ -194,7 +194,7 @@ async function analyzeCustomers(rows: MasterRow[], opt: ImportOptions, ctx: Ctx)
     if (ex) {
       const data: Record<string, string | null> = {};
       if (opt.updateExisting) {
-        if (name && code && name !== ex.name) { data.name = name; changes.push(`Nama: ${ex.name} → ${name}`); }
+        if (name && code && name !== ex.name) { data.name = name; changes.push(`Name: ${ex.name} → ${name}`); }
         for (const f of FIELDS) {
           const cur = (ex as unknown as Record<string, string | null>)[f] ?? "";
           if (fields[f] && fields[f] !== cur) { data[f] = fields[f]; changes.push(`${LABEL[f]}: ${cur || "-"} → ${fields[f]}`); }
@@ -203,24 +203,24 @@ async function analyzeCustomers(rows: MasterRow[], opt: ImportOptions, ctx: Ctx)
       let newContact: Contact | undefined;
       if (contact && opt.updateExisting && !ex.contacts.some((c) => c.name.toLowerCase() === contact.name.toLowerCase())) {
         newContact = contact;
-        changes.push(`Kontak baru: ${contact.name}`);
+        changes.push(`New contact: ${contact.name}`);
       }
-      if (!changes.length) { messages.push(opt.updateExisting ? "Tidak ada perubahan" : "Sudah ada, dilewati"); finish("skip", ex.name); continue; }
+      if (!changes.length) { messages.push(opt.updateExisting ? "No changes" : "Already exists, skipped"); finish("skip", ex.name); continue; }
       a.updateCustomers.push({ id: ex.id, data, contact: newContact });
       finish("update", ex.name);
       continue;
     }
 
-    if (!name) { messages.push(`Kode ${code} belum ada dan nama kosong`); finish("error"); continue; }
+    if (!name) { messages.push(`Code ${code} does not exist and the name is empty`); finish("error"); continue; }
     let newCode = code;
-    if (newCode && usedCodes.has(newCode.toLowerCase())) { messages.push(`Kode ${newCode} dipakai customer yang sudah dihapus`); finish("error"); continue; }
+    if (newCode && usedCodes.has(newCode.toLowerCase())) { messages.push(`Code ${newCode} is used by a deleted customer`); finish("error"); continue; }
     if (!newCode) {
       do { nextNum++; newCode = `CUST${String(nextNum).padStart(3, "0")}`; } while (usedCodes.has(newCode.toLowerCase()));
     }
     usedCodes.add(newCode.toLowerCase());
     a.createCustomers.push({ code: newCode, name, data: fields, contact });
-    changes.push(`Kode ${newCode}`);
-    if (contact) changes.push(`Kontak: ${contact.name}`);
+    changes.push(`Code ${newCode}`);
+    if (contact) changes.push(`Contact: ${contact.name}`);
     finish("create");
   }
   return a;
@@ -243,26 +243,26 @@ async function analyzeStock(rows: MasterRow[], opt: ImportOptions, ctx: Ctx): Pr
     const changes: string[] = [];
     const finish = (action: RowAction, label = str(v.name)) => a.preview.push({ row: r.row, key: sku, label, action, changes, messages });
 
-    if (!sku) { messages.push("Nomor part kosong"); finish("error"); continue; }
+    if (!sku) { messages.push("Part number missing"); finish("error"); continue; }
     const p = bySku.get(sku.toLowerCase());
-    if (!p) { messages.push("Nomor part tidak ada di master sparepart. Impor sparepart dulu"); finish("error"); continue; }
-    if (v.qtyRaw) { messages.push(`Jumlah tidak terbaca: "${v.qtyRaw}"`); finish("error", p.name); continue; }
+    if (!p) { messages.push("Part number not registered. Import the product first"); finish("error"); continue; }
+    if (v.qtyRaw) { messages.push(`Quantity could not be read: "${v.qtyRaw}"`); finish("error", p.name); continue; }
     const qty = num(v.qty);
-    if (qty === null) { messages.push("Jumlah stok kosong"); finish("error", p.name); continue; }
-    if (qty < 0) { messages.push("Jumlah tidak boleh negatif"); finish("error", p.name); continue; }
+    if (qty === null) { messages.push("Stock quantity missing"); finish("error", p.name); continue; }
+    if (qty < 0) { messages.push("The quantity cannot be negative"); finish("error", p.name); continue; }
     const { wh, error } = resolveWh(str(v.warehouse));
-    if (error || !wh) { messages.push(error || "Gudang tidak ditemukan"); finish("error", p.name); continue; }
+    if (error || !wh) { messages.push(error || "Warehouse not found"); finish("error", p.name); continue; }
 
     const dupKey = `${wh.id}|${p.id}`;
-    if (seen.has(dupKey)) { messages.push(`Nomor part dan gudang sama dengan baris ${seen.get(dupKey)}`); finish("error", p.name); continue; }
+    if (seen.has(dupKey)) { messages.push(`Same part number and warehouse as row ${seen.get(dupKey)}`); finish("error", p.name); continue; }
     seen.set(dupKey, r.row);
 
     const current = Number(stocks.find((s) => s.warehouseId === wh.id && s.productId === p.id)?.quantity ?? 0);
     const target = opt.stockMode === "add" ? current + qty : qty;
     const delta = r4(target - current);
-    if (delta === 0) { messages.push("Stok sudah sama"); finish("skip", p.name); continue; }
+    if (delta === 0) { messages.push("Stock already matches"); finish("skip", p.name); continue; }
     a.stockOnly.push({ warehouseId: wh.id, productId: p.id, sku, unitId: p.unitId, unitCode: p.unit.code, delta, current });
-    changes.push(`Stok ${wh.code}: ${current} → ${target}`);
+    changes.push(`Stock ${wh.code}: ${current} → ${target}`);
     finish(current === 0 ? "create" : "update", p.name);
   }
   return a;
@@ -287,7 +287,14 @@ async function chunked<T>(items: T[], size: number, fn: (part: T[]) => Promise<u
 }
 
 async function applyStock(ops: StockOp[], ctx: Ctx) {
-  const list = ops.filter((o) => o.productId && o.unitId && o.delta !== 0);
+  const wanted = ops.filter((o) => o.productId && o.unitId && o.delta !== 0);
+  if (!wanted.length) return 0;
+  // A retry after a lost answer sends the same batch again; what it already saved is left alone.
+  const saved = await prisma.stockMovement.findMany({
+    where: { referenceType: "Import", referenceId: ctx.batchId, productId: { in: wanted.map((o) => o.productId as string) } },
+    select: { warehouseId: true, productId: true },
+  });
+  const list = wanted.filter((o) => !saved.some((s) => s.warehouseId === o.warehouseId && s.productId === o.productId));
   if (!list.length) return 0;
   const existing = await prisma.stock.findMany({
     where: { locationId: null, warehouseId: { in: [...new Set(list.map((o) => o.warehouseId))] }, productId: { in: list.map((o) => o.productId as string) } },
@@ -312,8 +319,8 @@ async function applyStock(ops: StockOp[], ctx: Ctx) {
         referenceId: ctx.batchId,
         quantity: Math.abs(o.delta),
         type: o.delta > 0 ? "IN" : "OUT",
-        reason: o.current === 0 && o.delta > 0 ? "Stok awal (impor Excel)" : "Koreksi stok (impor Excel)",
-        notes: `Impor ${ctx.batchId}`,
+        reason: o.current === 0 && o.delta > 0 ? "Opening stock (Excel import)" : "Stock correction (Excel import)",
+        notes: `Import ${ctx.batchId}`,
         createdBy: ctx.email,
       })),
     }) as never

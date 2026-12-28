@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
+import { namesOf } from "@/lib/people";
 import { computeProjectFinancials, type ProjectPO } from "@/lib/project-money";
 
 // Unified project workspace (Tahap 3B): pulls every linked entity together
@@ -51,13 +52,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     });
 
-    if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    if (!project) return NextResponse.json({ error: "Project not found. It may have been deleted." }, { status: 404 });
 
     const responsibleUser = project.responsible
       ? await prisma.user.findUnique({ where: { id: project.responsible }, select: { name: true, email: true } })
       : null;
 
-    const attachmentCount = await prisma.attachment.count({ where: { referenceType: "Project", referenceId: id } });
+    const [attachmentCount, nameOf] = await Promise.all([
+      prisma.attachment.count({ where: { referenceType: "Project", referenceId: id } }),
+      namesOf([project.estimatedCostUpdatedBy, ...project.changeOrders.map((c) => c.requestedBy), ...project.qualityChecks.map((q) => q.inspectedBy)]),
+    ]);
 
     const itemsSubtotal = (items: { subtotal: unknown }[]) => items.reduce((s, i) => s + Number(i.subtotal || 0), 0);
 
@@ -114,7 +118,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       estimatedCostToComplete: project.estimatedCostToComplete !== null ? Number(project.estimatedCostToComplete) : null,
       estimatedCostNote: project.estimatedCostNote,
       estimatedCostUpdatedAt: project.estimatedCostUpdatedAt,
-      estimatedCostUpdatedBy: project.estimatedCostUpdatedBy,
+      estimatedCostUpdatedBy: nameOf(project.estimatedCostUpdatedBy),
       financials,
       salesOrder: project.salesOrder,
       quotation: project.salesOrder?.quotation ?? null,
@@ -125,12 +129,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       purchaseOrders: project.purchaseOrders.map((po) => ({
         id: po.id, poNumber: po.poNumber, status: po.status, poDate: po.poDate, supplierName: po.supplier.name,
         subtotal: itemsSubtotal(po.items),
+        billed: poRows.find((row) => row.id === po.id)?.billedSubtotal ?? 0,
         bills: po.bills.map((b) => ({ id: b.id, billNumber: b.billNumber, status: b.status, ...computeInvoiceMoney(b, now) })),
       })),
       timesheets: { recent: project.timesheets, totalHours: project.timesheets.reduce((s, t) => s + Number(t.hoursWorked), 0) },
       reimbursements: project.reimbursements,
-      changeOrders: project.changeOrders.map((c) => ({ ...c, valueImpact: Number(c.valueImpact), budgetImpact: Number(c.budgetImpact) })),
-      qualityChecks: project.qualityChecks,
+      changeOrders: project.changeOrders.map((c) => ({ ...c, requestedBy: nameOf(c.requestedBy), valueImpact: Number(c.valueImpact), budgetImpact: Number(c.budgetImpact) })),
+      qualityChecks: project.qualityChecks.map((q) => ({ ...q, inspectedBy: nameOf(q.inspectedBy) })),
       handoverDocuments: project.handoverDocuments,
       attachmentCount,
     });
@@ -152,7 +157,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const value = body.estimatedCostToComplete;
     const parsed = value === null || value === "" || value === undefined ? null : Number(value);
     if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
-      return NextResponse.json({ error: "Estimasi biaya harus berupa angka positif" }, { status: 400 });
+      return NextResponse.json({ error: "The cost estimate must be a positive number" }, { status: 400 });
     }
 
     const updated = await prisma.project.update({

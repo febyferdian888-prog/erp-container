@@ -1,5 +1,5 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
-import { terbilangRupiah } from "./terbilang";
+import { rupiahInWords } from "./amount-in-words";
 import { companyDetailLines } from "./company-pdf";
 
 /**
@@ -84,7 +84,7 @@ function formatIDR(n: number): string {
 }
 
 function formatDateLong(d: string): string {
-  return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+  return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 function estimateLines(text: string, colWidthPt: number, fontSize: number): number {
@@ -188,7 +188,7 @@ function Header({ data }: { data: PoPdfData }) {
       </View>
       <View style={styles.titleCol}>
         <Text style={styles.poTitle}>PURCHASE ORDER</Text>
-        <Text style={styles.poNumber}>{data.poNumber}{data.revisionNumber > 1 ? ` — Rev. ${data.revisionNumber}` : ""}</Text>
+        <Text style={styles.poNumber}>{data.poNumber}{data.revisionNumber > 1 ? `, Rev. ${data.revisionNumber}` : ""}</Text>
       </View>
     </View>
   );
@@ -199,15 +199,15 @@ function MetaBlock({ data }: { data: PoPdfData }) {
     <View>
       <View style={styles.metaGrid}>
         <View style={styles.metaCol}>
-          <Text style={styles.metaLabel}>Tanggal PO</Text>
+          <Text style={styles.metaLabel}>PO date</Text>
           <Text>{formatDateLong(data.poDate)}</Text>
         </View>
         <View style={styles.metaCol}>
-          <Text style={styles.metaLabel}>Termin pembayaran</Text>
+          <Text style={styles.metaLabel}>Payment terms</Text>
           <Text>{data.paymentTerms || "-"}</Text>
         </View>
         <View style={styles.metaCol}>
-          <Text style={styles.metaLabel}>Mata uang</Text>
+          <Text style={styles.metaLabel}>Currency</Text>
           <Text>{data.currency}</Text>
         </View>
       </View>
@@ -220,7 +220,7 @@ function MetaBlock({ data }: { data: PoPdfData }) {
           {data.supplier.pic ? <Text style={styles.partyLine}>PIC: {data.supplier.pic}</Text> : null}
         </View>
         <View style={styles.shipCol}>
-          <Text style={styles.label}>ALAMAT PENGIRIMAN</Text>
+          <Text style={styles.label}>SHIPPING ADDRESS</Text>
           <Text style={styles.partyLine}>{data.company.name}</Text>
           <Text style={styles.partyLine}>{data.shipToAddress || data.company.address}</Text>
         </View>
@@ -233,12 +233,12 @@ function TableHead() {
   return (
     <View style={styles.tableHead}>
       <Text style={[styles.th, styles.colNo]}>NO</Text>
-      <Text style={[styles.th, styles.colDesc]}>URAIAN BARANG</Text>
-      <Text style={[styles.th, styles.colBrand]}>MEREK</Text>
+      <Text style={[styles.th, styles.colDesc]}>ITEM DESCRIPTION</Text>
+      <Text style={[styles.th, styles.colBrand]}>BRAND</Text>
       <Text style={[styles.th, styles.colQty]}>QTY</Text>
-      <Text style={[styles.th, styles.colUnit]}>SAT.</Text>
-      <Text style={[styles.th, styles.colPrice]}>HARGA (RP)</Text>
-      <Text style={[styles.th, styles.colAmount]}>JUMLAH (RP)</Text>
+      <Text style={[styles.th, styles.colUnit]}>UNIT</Text>
+      <Text style={[styles.th, styles.colPrice]}>PRICE (RP)</Text>
+      <Text style={[styles.th, styles.colAmount]}>AMOUNT (RP)</Text>
     </View>
   );
 }
@@ -267,11 +267,11 @@ function ClosingBlock({ data }: { data: PoPdfData }) {
     <View style={styles.closing} wrap={false}>
       <View style={styles.summaryRow}>
         <View style={styles.notesCol}>
-          <Text style={styles.label}>KELENGKAPAN DOKUMEN PENAGIHAN</Text>
-          <Text>1. Melampirkan invoice asli dilengkapi dengan meterai.</Text>
-          <Text>2. Surat jalan asli.</Text>
-          <Text>3. PO yang sudah ditandatangani.</Text>
-          <Text>4. Faktur pajak sesuai tanggal invoice.</Text>
+          <Text style={styles.label}>REQUIRED BILLING DOCUMENTS</Text>
+          <Text>1. Original invoice with a duty stamp (meterai).</Text>
+          <Text>2. Original delivery order.</Text>
+          <Text>3. Signed PO.</Text>
+          <Text>4. Tax invoice dated the same as the invoice.</Text>
         </View>
         <View style={styles.totalsCol}>
           <View style={styles.totalsRow}>
@@ -287,31 +287,31 @@ function ClosingBlock({ data }: { data: PoPdfData }) {
             <Text>{data.pphPercent > 0 ? `-${formatIDR(pphAmount)}*` : "-"}</Text>
           </View>
           <View style={styles.totalBox}>
-            <Text style={styles.totalLabel}>TOTAL PO</Text>
+            <Text style={styles.totalLabel}>PO TOTAL</Text>
             <Text style={styles.totalValue}>{formatIDR(total)}</Text>
           </View>
         </View>
       </View>
       {data.pphPercent > 0 ? (
-        <Text style={{ fontSize: 7, color: MUTED, marginBottom: 4 }}>* PPh informasional, dipotong vendor saat penagihan — tidak mengurangi Total PO.</Text>
+        <Text style={{ fontSize: 7, color: MUTED, marginBottom: 4 }}>* PPh is for information only. It is withheld at billing and does not reduce the PO total.</Text>
       ) : null}
 
       <Text style={styles.terbilang}>
-        <Text style={{ fontWeight: 700 }}>Terbilang total PO: </Text>
-        {terbilangRupiah(total)}
+        <Text style={{ fontWeight: 700 }}>PO total in words: </Text>
+        {rupiahInWords(total)}
       </Text>
 
       <View style={styles.signs}>
         <View style={styles.signCol}>
-          <Text style={styles.label}>DISETUJUI VENDOR</Text>
+          <Text style={styles.label}>APPROVED BY VENDOR</Text>
           <Text>{data.supplier.name}</Text>
           <View style={styles.signSpace} />
-          <Text>Nama:</Text>
-          <Text>Jabatan:</Text>
-          <Text>Tanggal:</Text>
+          <Text>Name:</Text>
+          <Text>Position:</Text>
+          <Text>Date:</Text>
         </View>
         <View style={styles.signCol}>
-          <Text style={styles.label}>DIPERIKSA OLEH</Text>
+          <Text style={styles.label}>CHECKED BY</Text>
           <Text>{data.company.name}</Text>
           <View style={styles.signSpace} />
           {data.reviewedByName ? (
@@ -320,12 +320,12 @@ function ClosingBlock({ data }: { data: PoPdfData }) {
               <Text>Purchasing</Text>
             </>
           ) : (
-            <Text>Nama:</Text>
+            <Text>Name:</Text>
           )}
-          <Text>Tanggal:</Text>
+          <Text>Date:</Text>
         </View>
         <View style={styles.signCol}>
-          <Text style={styles.label}>DISETUJUI OLEH</Text>
+          <Text style={styles.label}>APPROVED BY</Text>
           <Text>{data.company.name}</Text>
           <View style={styles.signSpace} />
           {data.approvedByName ? (
@@ -334,12 +334,12 @@ function ClosingBlock({ data }: { data: PoPdfData }) {
               <Text>Owner</Text>
             </>
           ) : (
-            <Text>Nama:</Text>
+            <Text>Name:</Text>
           )}
-          <Text>Tanggal:</Text>
+          <Text>Date:</Text>
         </View>
       </View>
-      {data.notes ? <Text style={{ fontSize: 7.5, color: MUTED, marginTop: 10 }}>Catatan: {data.notes}</Text> : null}
+      {data.notes ? <Text style={{ fontSize: 7.5, color: MUTED, marginTop: 10 }}>Note: {data.notes}</Text> : null}
     </View>
   );
 }
@@ -348,7 +348,7 @@ function Footer({ number, pageNumber, totalPages }: { number: string; pageNumber
   return (
     <View style={styles.footer} fixed>
       <Text>{number}</Text>
-      <Text>Halaman {pageNumber}/{totalPages}</Text>
+      <Text>Page {pageNumber}/{totalPages}</Text>
     </View>
   );
 }

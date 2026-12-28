@@ -77,19 +77,19 @@ export async function POST(req: NextRequest) {
     const { invoiceId, amount, paidDate, method, notes } = await req.json();
     const value = Number(amount);
     if (!invoiceId || !(value > 0) || !paidDate) {
-      return NextResponse.json({ error: "invoiceId, amount, dan paidDate wajib diisi" }, { status: 400 });
+      return NextResponse.json({ error: "Enter the payment amount and date." }, { status: 400 });
     }
 
     const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, deletedAt: null } });
     if (!invoice || !user.memberships.some((m) => m.companyId === invoice.companyId)) {
-      return NextResponse.json({ error: "Invoice tidak ditemukan" }, { status: 404 });
+      return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     }
     if (invoice.status === "cancelled") {
-      return NextResponse.json({ error: "Invoice sudah dibatalkan" }, { status: 400 });
+      return NextResponse.json({ error: "The invoice has been cancelled" }, { status: 400 });
     }
     const money = computeInvoiceMoney(invoice);
     if (value > money.balanceDue + 0.5) {
-      return NextResponse.json({ error: "Nominal melebihi sisa tagihan invoice" }, { status: 400 });
+      return NextResponse.json({ error: "The amount exceeds the invoice balance" }, { status: 400 });
     }
 
     const report = await prisma.paymentReport.create({

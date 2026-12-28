@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { namesOf } from "@/lib/people";
 import { guard } from "@/lib/rbac";
 import { assertReferenceAccess } from "@/lib/company-access";
 
@@ -16,21 +17,22 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ invo
     const { invoiceId } = await params;
 
     if (!(await assertReferenceAccess(prisma, session.user.id, "Invoice", invoiceId))) {
-      return NextResponse.json({ error: "Invoice tidak ditemukan" }, { status: 404 });
+      return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     }
 
     const invoice = await prisma.invoice.findUnique({
       where: { id: invoiceId },
       select: { collectionsPic: true, followUps: { orderBy: { createdAt: "desc" } } },
     });
-    if (!invoice) return NextResponse.json({ error: "Invoice tidak ditemukan" }, { status: 404 });
+    if (!invoice) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
 
+    const nameOf = await namesOf(invoice.followUps.map((f) => f.createdBy));
     return NextResponse.json({
       collectionsPic: invoice.collectionsPic,
       followUps: invoice.followUps.map((f) => ({
         id: f.id, type: f.type, note: f.note, promiseDate: f.promiseDate,
         promiseAmount: f.promiseAmount ? Number(f.promiseAmount) : null,
-        nextFollowUpAt: f.nextFollowUpAt, createdBy: f.createdBy, createdAt: f.createdAt,
+        nextFollowUpAt: f.nextFollowUpAt, createdBy: nameOf(f.createdBy), createdAt: f.createdAt,
       })),
     });
   } catch (error) {
@@ -50,12 +52,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ in
     const { invoiceId } = await params;
 
     if (!(await assertReferenceAccess(prisma, session.user.id, "Invoice", invoiceId))) {
-      return NextResponse.json({ error: "Invoice tidak ditemukan" }, { status: 404 });
+      return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     }
 
     const body = await req.json();
     const collectionsPic = typeof body.collectionsPic === "string" ? body.collectionsPic.trim() || null : undefined;
-    if (collectionsPic === undefined) return NextResponse.json({ error: "collectionsPic wajib diisi" }, { status: 400 });
+    if (collectionsPic === undefined) return NextResponse.json({ error: "Choose the collections PIC." }, { status: 400 });
 
     const updated = await prisma.invoice.update({ where: { id: invoiceId }, data: { collectionsPic }, select: { id: true, collectionsPic: true } });
     return NextResponse.json(updated);
@@ -75,14 +77,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ inv
     const { invoiceId } = await params;
 
     if (!(await assertReferenceAccess(prisma, session.user.id, "Invoice", invoiceId))) {
-      return NextResponse.json({ error: "Invoice tidak ditemukan" }, { status: 404 });
+      return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     }
 
     const body = await req.json();
     const type = FOLLOW_UP_TYPES.includes(body.type) ? body.type : null;
-    if (!type) return NextResponse.json({ error: "Jenis catatan tidak valid" }, { status: 400 });
+    if (!type) return NextResponse.json({ error: "Invalid note type" }, { status: 400 });
     const note = typeof body.note === "string" ? body.note.trim() : "";
-    if (!note) return NextResponse.json({ error: "Catatan tidak boleh kosong" }, { status: 400 });
+    if (!note) return NextResponse.json({ error: "The note cannot be empty" }, { status: 400 });
 
     const created = await prisma.invoiceFollowUp.create({
       data: {

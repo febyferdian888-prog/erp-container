@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -53,16 +53,12 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !employeeId || !submissionDate || !amount) {
       return NextResponse.json(
-        { error: "companyId, employeeId, submissionDate, and amount are required" },
+        { error: "Choose an employee, then enter the date and amount." },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.reimbursement.count({
-      where: { employee: { companyId }, createdAt: { gte: start, lt: end } },
-    });
-    const reimbursementNumber = formatDocumentNumber("REIMB", year, count + 1);
+    const reimbursementNumber = await nextNumber(prisma, "REIMB", companyId);
 
     const reimbursement = await prisma.reimbursement.create({
       data: {

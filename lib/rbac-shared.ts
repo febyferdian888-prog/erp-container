@@ -5,27 +5,27 @@ export type Level = "none" | "view" | "edit";
 export type Permissions = Record<Area, Level>;
 
 export const AREAS: { key: Area; label: string }[] = [
-  { key: "sales", label: "Penjualan" },
-  { key: "purchasing", label: "Pengadaan & stok" },
-  { key: "finance", label: "Keuangan" },
-  { key: "operational", label: "Operasional" },
+  { key: "sales", label: "Sales" },
+  { key: "purchasing", label: "Procurement & stock" },
+  { key: "finance", label: "Finance" },
+  { key: "operational", label: "Operations" },
   { key: "hr", label: "HR" },
-  { key: "reports", label: "Laporan" },
-  { key: "admin", label: "Pengaturan & tim" },
+  { key: "reports", label: "Reports" },
+  { key: "admin", label: "Settings & team" },
 ];
 
 const none: Permissions = { sales: "none", purchasing: "none", finance: "none", operational: "none", hr: "none", reports: "none", admin: "none" };
 const all = (level: Level): Permissions => ({ sales: level, purchasing: level, finance: level, operational: level, hr: level, reports: level, admin: level });
 
 export const ROLES: { name: string; description: string; perms: Permissions }[] = [
-  { name: "Owner", description: "Akses penuh ke semua modul dan pengaturan", perms: all("edit") },
-  { name: "Admin", description: "Akses penuh, termasuk mengelola tim", perms: all("edit") },
-  { name: "Sales", description: "Mengelola RFQ, quotation, Sales Order, dan surat jalan", perms: { ...none, sales: "edit", reports: "view" } },
-  { name: "Purchasing", description: "Mengelola PR, PO, penerimaan barang, stok, dan input bill vendor", perms: { ...none, purchasing: "edit" } },
-  { name: "Finance", description: "Mengelola invoice, kwitansi, bill, jurnal, dan laporan keuangan", perms: { ...none, finance: "edit", sales: "view", purchasing: "view", reports: "edit" } },
-  { name: "Operational", description: "Mengelola proyek, BOM, dan SPK", perms: { ...none, operational: "edit", sales: "view", purchasing: "view" } },
-  { name: "HR", description: "Mengelola karyawan, cuti, dan reimbursement", perms: { ...none, hr: "edit" } },
-  { name: "Viewer", description: "Hanya melihat, tidak bisa mengubah apa pun (kecuali HR dan pengaturan)", perms: { ...all("view"), hr: "none", admin: "none" } },
+  { name: "Owner", description: "Full access to every module and setting", perms: all("edit") },
+  { name: "Admin", description: "Full access, including managing the team", perms: all("edit") },
+  { name: "Sales", description: "Manages RFQs, quotations, Sales Orders, and delivery orders", perms: { ...none, sales: "edit", reports: "view" } },
+  { name: "Purchasing", description: "Manages PRs, POs, goods receipts, stock, and vendor bills", perms: { ...none, purchasing: "edit" } },
+  { name: "Finance", description: "Manages invoices, receipts, vendor bills, journals, and financial reports", perms: { ...none, finance: "edit", sales: "view", purchasing: "view", reports: "edit" } },
+  { name: "Operational", description: "Manages projects, BOMs, and work orders", perms: { ...none, operational: "edit", sales: "view", purchasing: "view" } },
+  { name: "HR", description: "Manages employees, leave, and reimbursements", perms: { ...none, hr: "edit" } },
+  { name: "Viewer", description: "View only, cannot change anything. HR and settings are hidden", perms: { ...all("view"), hr: "none", admin: "none" } },
 ];
 
 const RANK: Record<Level, number> = { none: 0, view: 1, edit: 2 };

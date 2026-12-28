@@ -12,12 +12,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id: projectId } = await params;
 
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
-    if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    if (!project) return NextResponse.json({ error: "Project not found. It may have been deleted." }, { status: 404 });
 
     const body = await req.json();
     const handoverDate = body.handoverDate ? new Date(body.handoverDate) : null;
     if (!handoverDate || Number.isNaN(handoverDate.getTime())) {
-      return NextResponse.json({ error: "Tanggal serah terima wajib diisi" }, { status: 400 });
+      return NextResponse.json({ error: "The handover date is required" }, { status: 400 });
     }
 
     const count = await prisma.handoverDocument.count({ where: { projectId } });

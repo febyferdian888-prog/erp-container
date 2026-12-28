@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { recalcInvoiceStatus } from "@/lib/workflow";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { syncJournal } from "@/lib/accounting";
 
 export const maxDuration = 30;
@@ -25,15 +25,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const { decision, reviewNotes } = await req.json();
     if (decision !== "approved" && decision !== "rejected") {
-      return NextResponse.json({ error: "decision harus approved atau rejected" }, { status: 400 });
+      return NextResponse.json({ error: "decision must be approved or rejected" }, { status: 400 });
     }
 
     const result = await prisma.$transaction(async (tx) => {
       const report = await tx.paymentReport.findUnique({ where: { id }, include: { invoice: true } });
       if (!report || !user.memberships.some((m) => m.companyId === report.companyId)) {
-        return { error: "Laporan tidak ditemukan", code: 404 };
+        return { error: "Report not found", code: 404 };
       }
-      if (report.status !== "pending") return { error: "Laporan ini sudah diputuskan", code: 400 };
+      if (report.status !== "pending") return { error: "This report has already been decided", code: 400 };
 
       if (decision === "rejected") {
         const updated = await tx.paymentReport.update({
@@ -45,22 +45,20 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
       const money = computeInvoiceMoney(report.invoice);
       if (Number(report.amount) > money.balanceDue + 0.5) {
-        return { error: "Nominal melebihi sisa tagihan saat ini (mungkin sudah ada pembayaran lain)", code: 400 };
+        return { error: "The amount exceeds the current balance (another payment may have been recorded)", code: 400 };
       }
 
-      const { year, start, end } = currentYearRange();
-      const count = await tx.payment.count({ where: { companyId: report.companyId, createdAt: { gte: start, lt: end } } });
       const payment = await tx.payment.create({
         data: {
           companyId: report.companyId,
           customerId: report.invoice.customerId,
           referenceType: "Invoice",
           referenceId: report.invoiceId,
-          paymentNumber: formatDocumentNumber("KW", year, count + 1),
+          paymentNumber: await nextNumber(tx, "KW", report.companyId),
           paymentDate: report.paidDate,
           amount: report.amount,
           method: report.method,
-          description: `Pembayaran invoice ${report.invoice.invoiceNumber}`,
+          description: `Payment for invoice ${report.invoice.invoiceNumber}`,
           notes: report.notes,
           status: "recorded",
           createdBy: user.id,

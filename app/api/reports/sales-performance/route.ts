@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { todayInJakarta } from "@/lib/due";
 import { guard } from "@/lib/rbac";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -38,7 +39,8 @@ export async function GET(req: NextRequest) {
 
     const yearOf = (d: Date) => d.getFullYear();
     const years = [...new Set([...invoices.map((i) => yearOf(i.invoiceDate)), ...orders.map((o) => yearOf(o.poDate))])].sort((a, b) => a - b);
-    const nowYear = new Date().getFullYear();
+    const today = todayInJakarta();
+    const nowYear = Number(today.slice(0, 4));
     const view = req.nextUrl.searchParams.get("view") === "yearly" ? "yearly" : "monthly";
     const yearParam = Number(req.nextUrl.searchParams.get("year"));
     const year = years.includes(yearParam) ? yearParam : years.includes(nowYear) ? nowYear : years[years.length - 1] ?? nowYear;
@@ -88,9 +90,8 @@ export async function GET(req: NextRequest) {
 
     const revenue = buckets.reduce((s, b) => s + b.revenue, 0);
     const orderValueTotal = buckets.reduce((s, b) => s + b.orders, 0);
-    const now = new Date();
     // Compare like with like: this year so far against the same months of last year.
-    const monthsElapsed = year === nowYear ? now.getMonth() + 1 : 12;
+    const monthsElapsed = year === nowYear ? Number(today.slice(5, 7)) : 12;
     const revenueSoFar = view === "monthly" ? buckets.slice(0, monthsElapsed).reduce((s, b) => s + b.revenue, 0) : 0;
     const prevSoFar = view === "monthly" ? prevMonthly.slice(0, monthsElapsed).reduce((s, v) => s + v, 0) : 0;
 

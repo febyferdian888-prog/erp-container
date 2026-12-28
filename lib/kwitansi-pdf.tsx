@@ -1,6 +1,6 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import { companyDetailLines } from "./company-pdf";
-import { terbilangRupiah } from "./terbilang";
+import { rupiahInWords } from "./amount-in-words";
 
 // MDA kwitansi layout (see Panduan-Claude-Kwitansi-MDA.md): A5 landscape,
 // red accent #C62828, single page by design (kwitansi content is short and
@@ -44,7 +44,7 @@ function formatIDR(n: number): string {
 }
 
 function formatDate(d: string): string {
-  return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+  return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 export interface KwitansiPdfData {
@@ -86,12 +86,12 @@ export function KwitansiPdfDocument({ data }: { data: KwitansiPdfData }) {
               <Text key={i} style={styles.companyLine}>{line}</Text>
             ))}
           </View>
-          <Text style={styles.title}>KWITANSI</Text>
+          <Text style={styles.title}>RECEIPT</Text>
         </View>
         <Text style={styles.number}>No. {data.paymentNumber}</Text>
 
         <View style={styles.detailsRow}>
-          <Text style={styles.detailsLabel}>Sudah terima dari</Text>
+          <Text style={styles.detailsLabel}>Received from</Text>
           <Text style={styles.detailsColon}>:</Text>
           <Text style={styles.detailsValue}>
             {data.customerName}
@@ -99,18 +99,18 @@ export function KwitansiPdfDocument({ data }: { data: KwitansiPdfData }) {
           </Text>
         </View>
         <View style={styles.detailsRow}>
-          <Text style={styles.detailsLabel}>Terbilang</Text>
+          <Text style={styles.detailsLabel}>In words</Text>
           <Text style={styles.detailsColon}>:</Text>
-          <Text style={styles.detailsValue}>{terbilangRupiah(data.amount)}</Text>
+          <Text style={styles.detailsValue}>{rupiahInWords(data.amount)}</Text>
         </View>
         <View style={styles.detailsRow}>
-          <Text style={styles.detailsLabel}>Untuk pembayaran</Text>
+          <Text style={styles.detailsLabel}>Payment for</Text>
           <Text style={styles.detailsColon}>:</Text>
           <Text style={styles.detailsValue}>{data.description || "-"}</Text>
         </View>
         {data.invoiceReferences && data.invoiceReferences.length > 0 ? (
           <View style={styles.detailsRow}>
-            <Text style={styles.detailsLabel}>Referensi invoice</Text>
+            <Text style={styles.detailsLabel}>Invoice reference</Text>
             <Text style={styles.detailsColon}>:</Text>
             <Text style={styles.detailsValue}>{data.invoiceReferences.join(", ")}</Text>
           </View>
@@ -119,23 +119,23 @@ export function KwitansiPdfDocument({ data }: { data: KwitansiPdfData }) {
         <View style={styles.bottom}>
           <View style={styles.left}>
             <View style={styles.amount}>
-              <Text style={styles.amountLabel}>JUMLAH</Text>
+              <Text style={styles.amountLabel}>AMOUNT</Text>
               <Text style={styles.amountValue}>{formatIDR(data.amount)}</Text>
             </View>
             {data.company.bankName && data.company.bankAccount ? (
               <Text style={styles.bank}>
-                <Text style={{ fontWeight: 700 }}>Rekening perusahaan{"\n"}</Text>
+                <Text style={{ fontWeight: 700 }}>Company bank account{"\n"}</Text>
                 Bank {data.company.bankName} | {data.company.bankAccount}
-                {"\n"}a.n. {data.company.name}
+                {"\n"}Account name: {data.company.name}
               </Text>
             ) : null}
-            <Text style={styles.note}>Pembayaran cek/giro diakui setelah dana efektif diterima.</Text>
+            <Text style={styles.note}>Cheque/giro payments are recognised once cleared funds are received.</Text>
           </View>
           <View style={styles.right}>
             <Text>
               {[data.company.city, formatDate(data.paymentDate)].filter(Boolean).join(", ")}
             </Text>
-            <Text>Yang menerima,</Text>
+            <Text>Received by,</Text>
             <View style={styles.signSpace} />
             {data.company.signatoryName ? (
               <>

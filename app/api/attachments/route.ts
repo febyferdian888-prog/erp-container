@@ -81,14 +81,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Document not found or inaccessible" }, { status: 404 });
     }
     if (!(file instanceof File) || file.size === 0) {
-      return NextResponse.json({ error: "Pilih file terlebih dahulu" }, { status: 400 });
+      return NextResponse.json({ error: "Choose a file first" }, { status: 400 });
     }
     if (file.size > MAX_ATTACHMENT_BYTES) {
-      return NextResponse.json({ error: "Ukuran file maksimal 4 MB" }, { status: 400 });
+      return NextResponse.json({ error: "Files can be at most 4 MB" }, { status: 400 });
     }
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     if (!ALLOWED_EXT.includes(ext)) {
-      return NextResponse.json({ error: `Jenis file .${ext} tidak diizinkan` }, { status: 400 });
+      return NextResponse.json({ error: `Files of type .${ext} are not allowed` }, { status: 400 });
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());

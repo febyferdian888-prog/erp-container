@@ -3,19 +3,16 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { isPast, todayInJakarta } from "@/lib/due";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 
 const CASH_ACCOUNT_CODES = ["1000", "1100"]; // Kas, Bank (per company chart of accounts)
 const WEEKS = 13;
 const DELAY_DAYS = 14; // "keterlambatan penerimaan" scenario: receipts pushed back this many days
 
-function startOfWeek(d: Date) {
-  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const day = x.getDay(); // 0=Sun
-  const diff = day === 0 ? -6 : 1 - day; // Monday as week start
-  x.setDate(x.getDate() + diff);
-  return x;
-}
+const daysAfter = (d: Date, days: number) => new Date(d.getTime() + days * 86_400_000);
+/** Stored dates are midnight UTC, so weeks are counted in UTC too. */
+const mondayOf = (d: Date) => daysAfter(d, -((d.getUTCDay() + 6) % 7));
 
 /**
  * Kas/bank projection over 13 weeks (Tahap 2B). Every figure is either:
@@ -47,20 +44,15 @@ export async function GET(req: NextRequest) {
     if (!company) return NextResponse.json({ error: "No company access" }, { status: 403 });
 
     const now = new Date();
-    const weekStarts = Array.from({ length: WEEKS }, (_, i) => {
-      const d = startOfWeek(now);
-      d.setDate(d.getDate() + i * 7);
-      return d;
-    });
-    const horizonEnd = new Date(weekStarts[WEEKS - 1]);
-    horizonEnd.setDate(horizonEnd.getDate() + 7);
+    const today = new Date(todayInJakarta(now));
+    const weekStarts = Array.from({ length: WEEKS }, (_, i) => daysAfter(mondayOf(today), i * 7));
+    const horizonEnd = daysAfter(mondayOf(today), WEEKS * 7);
 
+    // Week a due date falls in: overdue money counts in the current week, and null means after the last week.
     const weekIndexFor = (date: Date, delayDays = 0) => {
-      const d = new Date(date);
-      d.setDate(d.getDate() + delayDays);
-      if (d < weekStarts[0]) return 0; // already due/overdue -> expected this week in the base case
-      for (let i = WEEKS - 1; i >= 0; i--) if (d >= weekStarts[i]) return i;
-      return WEEKS - 1; // beyond the 13-week horizon -> dumped in the last week, flagged separately
+      const d = daysAfter(date, delayDays);
+      if (d >= horizonEnd) return null;
+      return Math.max(weekStarts.findLastIndex((start) => d >= start), 0);
     };
 
     const [cashLines, invoices, bills, unbilledPOs] = await Promise.all([
@@ -92,47 +84,52 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    // Opening balance = cumulative Kas+Bank as of "now" (entries dated before today).
-    const asOfNow = cashLines.filter((l) => l.journalEntry.entryDate < now);
+    // Opening balance: everything booked on Kas and Bank up to and including today.
+    const asOfNow = cashLines.filter((l) => l.journalEntry.entryDate < daysAfter(today, 1));
     const openingBalance = asOfNow.reduce((s, l) => s + Number(l.debitAmount) - Number(l.creditAmount), 0);
 
-    const weeks = weekStarts.map((start, i) => {
-      const end = new Date(start);
-      end.setDate(end.getDate() + 7);
-      return { index: i, weekStart: start, weekEnd: end, receiptsBase: 0, receiptsDelayed: 0, payments: 0 };
-    });
+    const weeks = weekStarts.map((weekStart) => ({ weekStart, weekEnd: daysAfter(weekStart, 7), receiptsBase: 0, receiptsDelayed: 0, payments: 0 }));
 
-    // Overdue money with no logged payment promise is a guess, not a commitment —
-    // flagged per-line and summed separately so the projection never implies
-    // certainty it doesn't have (Tahap 5 audit).
+    // Overdue money without a logged payment promise is a guess, so it is also reported on its own.
     let unconfirmedOverdueValue = 0;
     let unconfirmedOverdueCount = 0;
-    const receiptSources: { invoiceNumber: string; customer: string; dueDate: Date | null; amount: number; weekBase: number; weekDelayed: number; isOverdue: boolean; hasPaymentPromise: boolean }[] = [];
+    const later = { receipts: 0, receiptCount: 0, payments: 0, paymentCount: 0 };
+    const receiptSources: { id: string; invoiceNumber: string; customer: string; dueDate: Date; amount: number; weekBase: number; isOverdue: boolean; hasPaymentPromise: boolean }[] = [];
     for (const inv of invoices) {
       const money = computeInvoiceMoney(inv, now);
       if (money.paymentState !== "unpaid" && money.paymentState !== "partial") continue;
-      const dueDate = inv.dueDate ?? new Date(new Date(inv.invoiceDate).setDate(new Date(inv.invoiceDate).getDate() + 30));
+      const dueDate = inv.dueDate ?? daysAfter(inv.invoiceDate, 30);
       const wBase = weekIndexFor(dueDate, 0);
       const wDelayed = weekIndexFor(dueDate, DELAY_DAYS);
+      if (wDelayed !== null) weeks[wDelayed].receiptsDelayed += money.balanceDue;
+      if (wBase === null) {
+        later.receipts += money.balanceDue;
+        later.receiptCount++;
+        continue;
+      }
       weeks[wBase].receiptsBase += money.balanceDue;
-      weeks[wDelayed].receiptsDelayed += money.balanceDue;
-      const isOverdue = dueDate < now;
+      const isOverdue = isPast(dueDate, now);
       const hasPaymentPromise = inv.followUps.length > 0;
       if (isOverdue && !hasPaymentPromise) {
         unconfirmedOverdueValue += money.balanceDue;
         unconfirmedOverdueCount++;
       }
-      receiptSources.push({ invoiceNumber: inv.invoiceNumber, customer: inv.customer.name, dueDate: inv.dueDate, amount: money.balanceDue, weekBase: wBase, weekDelayed: wDelayed, isOverdue, hasPaymentPromise });
+      receiptSources.push({ id: inv.id, invoiceNumber: inv.invoiceNumber, customer: inv.customer.name, dueDate, amount: money.balanceDue, weekBase: wBase, isOverdue, hasPaymentPromise });
     }
 
-    const paymentSources: { billNumber: string; supplier: string; dueDate: Date | null; amount: number; week: number }[] = [];
+    const paymentSources: { id: string; billNumber: string; supplier: string; dueDate: Date; amount: number; week: number }[] = [];
     for (const bill of bills) {
       const money = computeInvoiceMoney(bill, now);
       if (money.paymentState !== "unpaid" && money.paymentState !== "partial") continue;
-      const dueDate = bill.dueDate ?? new Date(new Date(bill.billDate).setDate(new Date(bill.billDate).getDate() + 30));
+      const dueDate = bill.dueDate ?? daysAfter(bill.billDate, 30);
       const w = weekIndexFor(dueDate, 0);
+      if (w === null) {
+        later.payments += money.balanceDue;
+        later.paymentCount++;
+        continue;
+      }
       weeks[w].payments += money.balanceDue;
-      paymentSources.push({ billNumber: bill.billNumber, supplier: bill.supplier.name, dueDate: bill.dueDate, amount: money.balanceDue, week: w });
+      paymentSources.push({ id: bill.id, billNumber: bill.billNumber, supplier: bill.supplier.name, dueDate, amount: money.balanceDue, week: w });
     }
 
     let runningBase = openingBalance;
@@ -167,8 +164,10 @@ export async function GET(req: NextRequest) {
       company: { id: company.id, name: company.name },
       companies: accessibleCompanies.map((c) => ({ id: c.id, name: c.name })),
       asOf: now,
-      openingBalance: { total: openingBalance, source: "Saldo akun 1000 (Kas) + 1100 (Bank) dari jurnal yang sudah diposting, per hari ini." },
+      openingBalance,
+      delayDays: DELAY_DAYS,
       weeks: weekRows,
+      later,
       unscheduled: {
         poCommitmentNotBilled,
         poCount: committedPOs.length,
@@ -176,23 +175,8 @@ export async function GET(req: NextRequest) {
         // are not a definite obligation and must not be presented as one.
         poDraftNotCommitted,
         poDraftCount: draftPOs.length,
-        note: "Komitmen PO yang belum ada vendor bill-nya. Di luar total proyeksi mingguan supaya tidak terhitung dua kali begitu bill dibuat.",
       },
-      notCovered: [
-        "Payroll: tidak ada data gaji/jadwal pembayaran di sistem — bukan berarti Rp0, hanya tidak dilacak di sini. Wajib ditambahkan manual di luar proyeksi ini.",
-        "Biaya operasional rutin (sewa, listrik, dll): tidak ada jadwal berulang tercatat — bukan berarti Rp0, hanya tidak dilacak di sini. Wajib ditambahkan manual di luar proyeksi ini.",
-      ],
-      unconfirmedOverdue: {
-        value: unconfirmedOverdueValue,
-        count: unconfirmedOverdueCount,
-        note: "Piutang lewat jatuh tempo yang belum punya janji bayar tercatat (follow-up penagihan). Tetap dihitung di total minggu berjalan, tapi ini asumsi paling lemah — kapan (atau apakah) benar-benar cair belum ada dasarnya.",
-      },
-      assumptions: {
-        delayDays: DELAY_DAYS,
-        receiptFallback: "Invoice tanpa due date diasumsikan jatuh tempo 30 hari setelah tanggal invoice.",
-        overdueHandling: "Piutang/utang yang sudah lewat jatuh tempo ditempatkan di minggu berjalan (belum tentu benar-benar masuk minggu ini) — lihat unconfirmedOverdue untuk yang belum ada janji bayar sama sekali.",
-        pphHandling: "Nilai piutang yang diproyeksikan sudah dikurangi PPh yang dipotong customer — bagian PPh itu bukan kas yang akan diterima, jadi tidak dihitung sebagai penerimaan.",
-      },
+      unconfirmedOverdue: { value: unconfirmedOverdueValue, count: unconfirmedOverdueCount },
       sources: { receipts: receiptSources, payments: paymentSources },
     });
   } catch (error) {

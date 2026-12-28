@@ -12,11 +12,11 @@ export async function POST(req: NextRequest) {
     if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const user = await prisma.user.findUnique({ where: { email: session.user.email }, include: { memberships: true } });
     const companyId = user?.memberships.find((membership) => membership.isActive)?.companyId;
-    if (!companyId || !user) return NextResponse.json({ error: "No company access" }, { status: 403 });
+    if (!companyId || !user) return NextResponse.json({ error: "Your account is not linked to any company yet. Ask an admin to add it in Team & roles." }, { status: 403 });
 
     const { bills } = (await req.json()) as { bills: CommitBill[] };
-    if (!Array.isArray(bills) || !bills.length) return NextResponse.json({ error: "Tidak ada bill" }, { status: 400 });
-    if (bills.length > 60) return NextResponse.json({ error: "Maksimal 60 bill per permintaan" }, { status: 400 });
+    if (!Array.isArray(bills) || !bills.length) return NextResponse.json({ error: "No bills were sent" }, { status: 400 });
+    if (bills.length > 60) return NextResponse.json({ error: "At most 60 bills per request" }, { status: 400 });
 
     const { results, suppliersCreated } = await commitPurchaseBills(prisma, companyId, user.email, bills);
     return NextResponse.json({ results, suppliersCreated });

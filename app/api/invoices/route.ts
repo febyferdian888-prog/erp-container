@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
       include: {
         customer: { select: { name: true } },
       },
-      orderBy: { invoiceDate: "desc" },
+      orderBy: [{ invoiceDate: "desc" }, { invoiceNumber: "desc" }],
     });
 
     return NextResponse.json(invoices);
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
         select: { invoiceNumber: true },
       });
       if (dup) {
-        return NextResponse.json({ error: `Sales order ini sudah punya invoice ${dup.invoiceNumber}. Batalkan atau hapus dulu bila ingin membuat ulang.` }, { status: 400 });
+        return NextResponse.json({ error: `This Sales Order already has invoice ${dup.invoiceNumber}. Cancel or delete it first if you want to create it again.` }, { status: 400 });
       }
     }
 

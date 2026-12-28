@@ -12,14 +12,14 @@ export async function POST(req: NextRequest) {
     if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const user = await prisma.user.findUnique({ where: { email: session.user.email }, include: { memberships: true } });
     const companyId = user?.memberships[0]?.companyId;
-    if (!companyId) return NextResponse.json({ error: "No company access" }, { status: 403 });
+    if (!companyId) return NextResponse.json({ error: "Your account is not linked to any company yet. Ask an admin to add it in Team & roles." }, { status: 403 });
 
     const { rows, options } = (await req.json()) as { rows: ImportRow[]; options: ImportOptions };
     if (!Array.isArray(rows) || rows.length === 0) {
-      return NextResponse.json({ error: "Tidak ada baris untuk diperiksa" }, { status: 400 });
+      return NextResponse.json({ error: "No rows to check" }, { status: 400 });
     }
     if (rows.length > 5000) {
-      return NextResponse.json({ error: "Maksimal 5.000 baris per unggahan" }, { status: 400 });
+      return NextResponse.json({ error: "At most 5,000 rows per upload" }, { status: 400 });
     }
     const opt: ImportOptions = {
       defaultPpn: Number(options?.defaultPpn ?? 11),

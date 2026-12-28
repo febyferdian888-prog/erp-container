@@ -12,12 +12,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id: projectId, handoverId } = await params;
 
     const doc = await prisma.handoverDocument.findUnique({ where: { id: handoverId } });
-    if (!doc || doc.projectId !== projectId) return NextResponse.json({ error: "BAST not found" }, { status: 404 });
+    if (!doc || doc.projectId !== projectId) return NextResponse.json({ error: "This handover was not found. It may have been deleted." }, { status: 404 });
 
     const body = await req.json();
     const status = body.status;
     if (!["draft", "signed", "cancelled"].includes(status)) {
-      return NextResponse.json({ error: "Status tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
     }
 
     const updated = await prisma.handoverDocument.update({ where: { id: handoverId }, data: { status } });

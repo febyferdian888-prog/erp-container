@@ -1,0 +1,183 @@
+:root {
+  color-scheme: light;
+
+  --canvas: #f3f5f7;
+  --surface: #ffffff;
+  --surface-2: #f8f9fb;
+  --surface-3: #eff2f5;
+  --line: #e2e6eb;
+  --line-strong: #cbd2da;
+  --ink: #1d2530;
+  --ink-2: #4a5563;
+  --ink-3: #626d7b;
+
+  /* Red marks the one next step on a screen; blue marks everything clickable. */
+  --primary: #c52630;
+  --primary-hover: #a61e28;
+  --link: #1f5a96;
+  --link-hover: #173f69;
+  --link-tint: #e9f1f9;
+  --danger: #b42318;
+
+  /* Chart colors, checked against each other for color-blind readers. */
+  --series-1: #1f5a96;
+  --series-2: #d9621b;
+
+  /* 3:1 on white, so an input line stays visible without a box around it. */
+  --field-line: #8791a0;
+
+  --tone-neutral-bg: #ebeef2;
+  --tone-neutral-fg: #4a5563;
+  --tone-info-bg: #e3edf7;
+  --tone-info-fg: #1b4f84;
+  --tone-success-bg: #ddf1e6;
+  --tone-success-fg: #176243;
+  --tone-warning-bg: #fcefcf;
+  --tone-warning-fg: #7a4e00;
+  --tone-danger-bg: #fbe4e2;
+  --tone-danger-fg: #9e1f16;
+
+  /* Shadow only on things that float: menus, dialogs, a card being pointed at. */
+  --shadow-pop: 0 12px 32px rgba(29, 37, 48, 0.16), 0 2px 6px rgba(29, 37, 48, 0.08);
+  --shadow-lift: 0 4px 14px rgba(29, 37, 48, 0.12);
+
+  --r-control: 6px;
+  --r-sheet: 10px;
+  --r-tile: 14px;
+
+  --nav-h: 48px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@theme {
+  --color-slate-50: #f8f9fb;
+  --color-slate-100: #eff2f5;
+  --color-slate-200: #e2e6eb;
+  --color-slate-300: #cbd2da;
+  --color-slate-400: #6a7583;
+  --color-slate-500: #626d7b;
+  --color-slate-600: #4a5563;
+  --color-slate-700: #37414e;
+  --color-slate-800: #262f3b;
+  --color-slate-900: #1d2530;
+  --color-slate-950: #12181f;
+
+  --color-red-50: #fdf3f3;
+  --color-red-100: #fbe4e2;
+  --color-red-200: #f4c4c2;
+  --color-red-300: #e99a98;
+  --color-red-400: #db6a69;
+  --color-red-500: #cf3f46;
+  --color-red-600: #c52630;
+  --color-red-700: #a61e28;
+  --color-red-800: #861a22;
+  --color-red-900: #6b171e;
+
+  --color-blue-50: #eef4fa;
+  --color-blue-100: #e3edf7;
+  --color-blue-200: #c2d7eb;
+  --color-blue-300: #94b8da;
+  --color-blue-400: #5c90c3;
+  --color-blue-500: #2f74b3;
+  --color-blue-600: #1f5a96;
+  --color-blue-700: #1b4f84;
+  --color-blue-800: #173f69;
+  --color-blue-900: #143353;
+
+  --color-green-50: #eff8f3;
+  --color-green-100: #ddf1e6;
+  --color-green-200: #b5dfc8;
+  --color-green-300: #80c4a0;
+  --color-green-400: #48a377;
+  --color-green-500: #278a5f;
+  --color-green-600: #1e7a55;
+  --color-green-700: #176243;
+  --color-green-800: #134e37;
+  --color-green-900: #103f2d;
+
+  --color-emerald-50: #eff8f3;
+  --color-emerald-100: #ddf1e6;
+  --color-emerald-200: #b5dfc8;
+  --color-emerald-500: #278a5f;
+  --color-emerald-600: #1e7a55;
+  --color-emerald-700: #176243;
+  --color-emerald-800: #134e37;
+
+  --color-amber-50: #fef8e8;
+  --color-amber-100: #fcefcf;
+  --color-amber-200: #f7dc9c;
+  --color-amber-300: #efc25f;
+  --color-amber-400: #dda12b;
+  --color-amber-500: #b98207;
+  --color-amber-600: #966700;
+  --color-amber-700: #7a4e00;
+  --color-amber-800: #6a4400;
+  --color-amber-900: #4a3000;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 14px;
+}
+
+@theme inline {
+  --color-background: var(--surface);
+  --color-foreground: var(--ink);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-link: var(--link);
+  --color-link-tint: var(--link-tint);
+  --color-danger: var(--danger);
+  --color-brand: var(--primary);
+  --color-primary: var(--primary);
+  --color-primary-foreground: #ffffff;
+  --color-border: var(--line);
+  --color-input: var(--field-line);
+  --color-ring: var(--link);
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :where(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: #c9dcef;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

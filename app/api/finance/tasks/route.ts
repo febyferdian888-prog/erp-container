@@ -2,6 +2,9 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { isPast } from "@/lib/due";
+import { computeInvoiceMoney } from "@/lib/invoice-money";
+import { namesOf } from "@/lib/people";
 import { guard } from "@/lib/rbac";
 import { evaluateBillMatch, isPayableByMatch } from "@/lib/three-way-match";
 
@@ -43,6 +46,7 @@ export async function GET() {
 
     const live = new Map<string, Awaited<ReturnType<typeof evaluateBillMatch>>>();
     await Promise.all(bills.filter((b) => b.billKind !== "down_payment").map(async (b) => { live.set(b.id, await evaluateBillMatch(prisma, b.id)); }));
+    const nameOf = await namesOf(bills.map((b) => b.matchOverrideBy));
 
     const now = new Date();
     const payable = bills
@@ -58,7 +62,7 @@ export async function GET() {
           vendorInvoiceNumber: b.vendorInvoiceNumber,
           vendorTaxInvoiceNumber: b.vendorTaxInvoiceNumber,
           dueDate: b.dueDate,
-          overdue: !!b.dueDate && b.dueDate < now,
+          overdue: isPast(b.dueDate, now),
           grandTotal: Number(b.grandTotal),
           paidAmount: Number(b.paidAmount),
           outstanding,
@@ -72,7 +76,7 @@ export async function GET() {
                 note: m.note,
                 variance: m.variance,
                 overridden: !!b.matchOverrideAt,
-                overrideBy: b.matchOverrideBy,
+                overrideBy: nameOf(b.matchOverrideBy),
                 overrideNote: b.matchOverrideNote,
                 blocked: !isPayableByMatch({ matchStatus: m.status, matchOverrideAt: b.matchOverrideAt }, m),
               }
@@ -81,17 +85,19 @@ export async function GET() {
       })
       .filter((b) => b.outstanding > 0.5);
 
-    const overdueInvoices = await prisma.invoice.findMany({
-      where: { companyId: { in: companyIds }, deletedAt: null, status: { in: ["sent", "partial_paid", "overdue"] }, dueDate: { lt: now } },
-      select: { grandTotal: true, paidAmount: true },
+    // Same rule as the collections page, so both show the same count and total.
+    const pastDue = await prisma.invoice.findMany({
+      where: { companyId: { in: companyIds }, deletedAt: null, status: { notIn: ["cancelled", "draft"] }, dueDate: { lt: now } },
+      select: { grandTotal: true, paidAmount: true, pphAmount: true, status: true, dueDate: true },
     });
+    const overdueInvoices = pastDue.map((i) => computeInvoiceMoney(i, now)).filter((m) => m.isOverdue);
 
     return NextResponse.json({
       vendorBills: payable,
       vendorBillTotal: r2(payable.reduce((s, b) => s + b.outstanding, 0)),
       vendorBillOverdueCount: payable.filter((b) => b.overdue).length,
       overdueInvoiceCount: overdueInvoices.length,
-      overdueInvoiceTotal: r2(overdueInvoices.reduce((s, i) => s + Math.max(Number(i.grandTotal) - Number(i.paidAmount), 0), 0)),
+      overdueInvoiceTotal: r2(overdueInvoices.reduce((s, m) => s + m.balanceDue, 0)),
     });
   } catch (error) {
     console.error("GET /api/finance/tasks error:", error);

@@ -25,7 +25,7 @@ export async function GET(
     });
 
     if (!employee) {
-      return NextResponse.json({ error: "Employee not found" }, { status: 404 });
+      return NextResponse.json({ error: "Employee not found. It may have been deleted." }, { status: 404 });
     }
 
     return NextResponse.json(employee);
@@ -84,10 +84,9 @@ export async function PUT(
         maritalStatus,
         department,
         position,
-        status,
+        ...(status ? { status, isActive: status === "active" } : {}),
         hireDate: hireDate ? new Date(hireDate) : undefined,
         resignDate: resignDate ? new Date(resignDate) : null,
-        isActive: status !== "resigned" && status !== "inactive",
         notes,
       },
     });

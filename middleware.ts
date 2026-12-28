@@ -26,6 +26,8 @@ export const middleware = withAuth(
 // Protect routes
 export const config = {
   matcher: [
+    "/",
+    "/approvals/:path*",
     "/dashboard/:path*",
     "/sales/:path*",
     "/supply-chain/:path*",

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { namesOf } from "@/lib/people";
 import { guard } from "@/lib/rbac";
 
 export async function GET(
@@ -22,10 +23,11 @@ export async function GET(
     });
 
     if (!reimbursement) {
-      return NextResponse.json({ error: "Reimbursement not found" }, { status: 404 });
+      return NextResponse.json({ error: "Reimbursement not found. It may have been deleted." }, { status: 404 });
     }
 
-    return NextResponse.json(reimbursement);
+    const nameOf = await namesOf([reimbursement.approvedBy]);
+    return NextResponse.json({ ...reimbursement, approvedBy: nameOf(reimbursement.approvedBy) });
   } catch (error) {
     console.error("GET /api/reimbursements/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -45,13 +47,14 @@ export async function PUT(
 
     const { id } = await params;
     const body = await req.json();
-    const { category, amount, submissionDate, status, notes } = body;
+    const { category, amount, submissionDate, status, notes, projectId } = body;
 
     const reimbursement = await prisma.reimbursement.update({
       where: { id },
       data: {
         category,
         amount,
+        projectId: projectId === undefined ? undefined : projectId || null,
         submissionDate: submissionDate ? new Date(submissionDate) : undefined,
         status,
         notes,

@@ -56,13 +56,13 @@ export async function commitPurchaseBills(prisma: PrismaClient, companyId: strin
       const invoiceNo = (b.invoiceNo || "").trim();
       const base = { vendorName: b.vendorName, invoiceNo };
       try {
-        if (!validDate(b.date)) throw new Error("Tanggal tidak valid");
+        if (!validDate(b.date)) throw new Error("Invalid date");
         const items = (b.items || []).filter((i) => Number(i.qty) > 0 && Number(i.unitPrice) >= 0 && (i.description || "").trim());
-        if (!items.length) throw new Error("Tidak ada item valid");
-        if (!b.vendorName?.trim() && !b.supplierId) throw new Error("Vendor kosong");
+        if (!items.length) throw new Error("No valid items");
+        if (!b.vendorName?.trim() && !b.supplierId) throw new Error("Vendor missing");
 
         let supplierId = b.supplierId || byNorm.get(normName(b.vendorName)) || null;
-        if (supplierId && !suppliers.some((s) => s.id === supplierId)) throw new Error("Vendor tidak ditemukan");
+        if (supplierId && !suppliers.some((s) => s.id === supplierId)) throw new Error("Vendor not found");
         if (!supplierId) {
           nextSupNum++;
           const created = await prisma.supplier.create({
@@ -80,7 +80,7 @@ export async function commitPurchaseBills(prisma: PrismaClient, companyId: strin
             select: { billNumber: true },
           });
           if (dup) {
-            results.push({ ...base, status: "skipped", reason: `Sudah ada sebagai ${dup.billNumber}` });
+            results.push({ ...base, status: "skipped", reason: `Already exists as ${dup.billNumber}` });
             continue;
           }
         }
@@ -122,7 +122,7 @@ export async function commitPurchaseBills(prisma: PrismaClient, companyId: strin
             pphAmount: pph,
             pphPercent: total > 0 ? Math.round((pph / total) * 10000) / 100 : 0,
             status: "received",
-            notes: [b.notes?.trim(), "Diimpor dari Excel"].filter(Boolean).join(" | "),
+            notes: [b.notes?.trim(), "Imported from Excel"].filter(Boolean).join(" | "),
             createdBy: userEmail,
             items: { create: lines },
           },
@@ -141,7 +141,7 @@ export async function commitPurchaseBills(prisma: PrismaClient, companyId: strin
               paymentDate: payDate,
               amount: paid,
               method: "transfer",
-              description: `Pembayaran ${billNumber}`,
+              description: `Payment ${billNumber}`,
               status: "recorded",
               createdBy: userEmail,
             },
@@ -151,7 +151,7 @@ export async function commitPurchaseBills(prisma: PrismaClient, companyId: strin
         }
         results.push({ ...base, status: "created", billNumber });
       } catch (e) {
-        results.push({ ...base, status: "failed", reason: e instanceof Error ? e.message : "Gagal" });
+        results.push({ ...base, status: "failed", reason: e instanceof Error ? e.message : "Failed" });
       }
     }
 

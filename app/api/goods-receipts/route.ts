@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
+import { applyGoodsReceiptToStock, ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
         warehouse: { select: { id: true, code: true, name: true } },
         items: true,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { receiptNumber: "desc" }],
     });
 
     return NextResponse.json(goodsReceipts);
@@ -57,7 +58,7 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !poId || !receiptDate || !items?.length) {
       return NextResponse.json(
-        { error: "companyId, poId, receiptDate, and at least one item are required" },
+        { error: "Choose a PO, enter the receipt date, and enter the quantity of at least one item." },
         { status: 400 }
       );
     }
@@ -68,16 +69,12 @@ export async function POST(req: NextRequest) {
     });
     if (pendingDraft) {
       return NextResponse.json(
-        { error: `PO ini sudah punya draft goods receipt ${pendingDraft.receiptNumber} yang menunggu dikonfirmasi. Buka dan konfirmasi draft itu, jangan buat baru.` },
+        { error: `This PO already has draft receipt ${pendingDraft.receiptNumber} waiting to be confirmed. Confirm that draft instead of creating a new one.` },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.goodsReceipt.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const receiptNumber = formatDocumentNumber("GR", year, count + 1);
+    const receiptNumber = await nextNumber(prisma, "GR", companyId);
 
     const goodsReceipt = await prisma.$transaction(async (tx) => {
       const gr = await tx.goodsReceipt.create({
@@ -87,6 +84,8 @@ export async function POST(req: NextRequest) {
           warehouseId: warehouseId || null,
           receiptNumber,
           receiptDate: new Date(receiptDate),
+          // Its quantities are posted to stock below, so it is no longer a draft.
+          status: "received",
           notes,
           createdBy: session.user.email,
           items: {
@@ -103,57 +102,8 @@ export async function POST(req: NextRequest) {
         include: { items: true },
       });
 
-      for (const item of items) {
-        if (item.poItemId) {
-          await tx.purchaseOrderItem.update({
-            where: { id: item.poItemId },
-            data: { receivedQty: { increment: Number(item.quantity) } },
-          });
-        }
-
-        if (warehouseId && item.productId && item.condition !== "defect") {
-          const product = await tx.product.findUnique({ where: { id: item.productId } });
-          if (product) {
-            const existingStock = await tx.stock.findFirst({
-              where: { warehouseId, productId: item.productId, locationId: null },
-            });
-            if (existingStock) {
-              await tx.stock.update({
-                where: { id: existingStock.id },
-                data: { quantity: { increment: Number(item.quantity) } },
-              });
-            } else {
-              await tx.stock.create({
-                data: { warehouseId, productId: item.productId, quantity: Number(item.quantity) },
-              });
-            }
-
-            await tx.stockMovement.create({
-              data: {
-                warehouseId,
-                productId: item.productId,
-                unitId: product.unitId,
-                referenceType: "GoodsReceipt",
-                referenceId: gr.id,
-                quantity: Number(item.quantity),
-                type: "IN",
-                reason: "Goods receipt",
-                notes: `Received against ${receiptNumber}`,
-                createdBy: session.user.email,
-              },
-            });
-          }
-        }
-      }
-
-      const poItems = await tx.purchaseOrderItem.findMany({ where: { poId } });
-      const allReceived = poItems.every((i) => Number(i.receivedQty) >= Number(i.quantity));
-      const anyReceived = poItems.some((i) => Number(i.receivedQty) > 0);
-      await tx.purchaseOrder.update({
-        where: { id: poId },
-        data: { status: allReceived ? "received" : anyReceived ? "partial_received" : undefined },
-      });
-
+      await applyGoodsReceiptToStock(tx, { id: gr.id, poId, warehouseId: gr.warehouseId, receiptNumber }, gr.items, session.user!.email!);
+      await ensureAutoGoodsReceipt(tx, poId, session.user!.email!);
       return gr;
     });
 

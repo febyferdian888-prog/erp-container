@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
 
     if (!employeeId || !leaveType || !startDate || !endDate) {
       return NextResponse.json(
-        { error: "employeeId, leaveType, startDate, and endDate are required" },
+        { error: "Choose an employee and enter the leave dates." },
         { status: 400 }
       );
     }

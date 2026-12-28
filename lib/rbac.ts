@@ -56,7 +56,7 @@ export async function guard(areas: Area[] | "any", level: "view" | "edit") {
   if (!access) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!can(access.perms, areas, level)) {
     return NextResponse.json(
-      { error: level === "edit" ? "Peran Anda tidak boleh mengubah data ini" : "Peran Anda tidak boleh mengakses data ini" },
+      { error: level === "edit" ? "Your role may not change this data" : "Your role may not access this data" },
       { status: 403 }
     );
   }

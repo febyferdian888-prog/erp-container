@@ -17,7 +17,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const quotation = await prisma.quotation.findUnique({ where: { id }, select: { companyId: true } });
     if (!quotation || !(await userHasCompanyAccess(prisma, session.user.id, quotation.companyId))) {
-      return NextResponse.json({ error: "Quotation tidak ditemukan" }, { status: 404 });
+      return NextResponse.json({ error: "Quotation not found. It may have been deleted." }, { status: 404 });
     }
 
     const body = await req.json();
@@ -25,7 +25,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ("salesPic" in body) data.salesPic = typeof body.salesPic === "string" ? body.salesPic.trim() || null : null;
     if ("probability" in body) {
       const p = body.probability === null || body.probability === "" ? null : Number(body.probability);
-      if (p !== null && (!Number.isFinite(p) || p < 0 || p > 100)) return NextResponse.json({ error: "Probabilitas harus 0-100" }, { status: 400 });
+      if (p !== null && (!Number.isFinite(p) || p < 0 || p > 100)) return NextResponse.json({ error: "The chance must be between 0 and 100 percent" }, { status: 400 });
       data.probability = p;
     }
     if ("targetCloseDate" in body) data.targetCloseDate = body.targetCloseDate ? new Date(body.targetCloseDate) : null;
@@ -36,7 +36,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       data.estimatedMarginPercent = m;
     }
 
-    if (Object.keys(data).length === 0) return NextResponse.json({ error: "Tidak ada perubahan" }, { status: 400 });
+    if (Object.keys(data).length === 0) return NextResponse.json({ error: "No changes" }, { status: 400 });
 
     const updated = await prisma.quotation.update({ where: { id }, data, select: { id: true, salesPic: true, probability: true, targetCloseDate: true, nextFollowUpAt: true, winLossReason: true, estimatedMarginPercent: true } });
     return NextResponse.json(updated);

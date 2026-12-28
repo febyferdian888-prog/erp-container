@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -69,16 +69,12 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !name || !hireDate) {
       return NextResponse.json(
-        { error: "companyId, name, and hireDate are required" },
+        { error: "Enter the name and start date." },
         { status: 400 }
       );
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.employee.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const employeeNumber = formatDocumentNumber("EMP", year, count + 1);
+    const employeeNumber = await nextNumber(prisma, "EMP", companyId);
 
     const employee = await prisma.employee.create({
       data: {

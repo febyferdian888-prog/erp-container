@@ -18,7 +18,7 @@ export async function GET(
     });
 
     if (!product) {
-      return NextResponse.json({ error: "Product not found" }, { status: 404 });
+      return NextResponse.json({ error: "Product not found. It may have been deleted." }, { status: 404 });
     }
 
     return NextResponse.json(product);
@@ -54,7 +54,7 @@ export async function PUT(
     const body = await req.json();
     const updated = await prisma.product.update({
       where: { id },
-      data: pick(body, ["categoryId","sku","name","description","unitId","standardPrice","itemType","isActive"]),
+      data: pick(body, ["categoryId","sku","name","description","unitId","standardPrice","itemType","brand","classification","interchange","isActive"]),
       include: { unit: true, category: true },
     });
 

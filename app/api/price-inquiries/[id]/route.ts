@@ -1,11 +1,13 @@
 import { prisma } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { getAccess, guard } from "@/lib/rbac";
+import { itemsMissing } from "@/lib/items-sent";
 
 interface QuoteInput { unitPrice: number | null; leadTimeDays?: number | null; notes?: string | null }
 interface ItemInput {
   id?: string;
   partNumber?: string;
+  soItemId?: string | null;
   description: string;
   quantity: number;
   unit?: string;
@@ -38,7 +40,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
     const { id } = await params;
     const inquiry = await load(id);
-    if (!inquiry || inquiry.deletedAt) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (!inquiry || inquiry.deletedAt) return NextResponse.json({ error: "Price inquiry not found" }, { status: 404 });
     if (!(await checkAccess(inquiry.companyId))) return NextResponse.json({ error: "No access" }, { status: 403 });
 
     const soItemIds = inquiry.items.map((i) => i.soItemId).filter((v): v is string => !!v);
@@ -51,7 +53,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       ...inquiry,
       items: inquiry.items.map((i) => ({
         soNumber: i.soItemId ? soNumberOf.get(i.soItemId) ?? null : null,
-        id: i.id, lineNumber: i.lineNumber, partNumber: i.partNumber, description: i.description, quantity: Number(i.quantity), unit: i.unit,
+        id: i.id, lineNumber: i.lineNumber, soItemId: i.soItemId, partNumber: i.partNumber, description: i.description, quantity: Number(i.quantity), unit: i.unit,
         awardedSupplierId: i.awardedSupplierId, poId: i.poId, poNumber: i.purchaseOrder?.poNumber ?? null,
         quotes: Object.fromEntries(i.quotes.map((q) => [q.supplierId, { unitPrice: Number(q.unitPrice), leadTimeDays: q.leadTimeDays, notes: q.notes }])),
       })),
@@ -67,14 +69,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const existing = await prisma.priceInquiry.findUnique({ where: { id }, include: { items: true, vendors: true } });
-    if (!existing || existing.deletedAt) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (!existing || existing.deletedAt) return NextResponse.json({ error: "Price inquiry not found" }, { status: 404 });
     if (!(await checkAccess(existing.companyId))) return NextResponse.json({ error: "No access" }, { status: 403 });
 
     const body = await req.json();
+    { const refused = itemsMissing(body); if (refused) return refused; }
     const { title, inquiryDate, neededDate, soId, notes, status } = body;
     const vendorIds: string[] = [...new Set<string>(body.vendorIds || [])];
     const items: ItemInput[] = body.items || [];
-    if (!title?.trim() || !inquiryDate) return NextResponse.json({ error: "Judul dan tanggal wajib diisi" }, { status: 400 });
+    if (!title?.trim() || !inquiryDate) return NextResponse.json({ error: "The title and date are required" }, { status: 400 });
 
     const vendorSet = new Set(vendorIds);
     const locked = new Set(existing.items.filter((i) => i.poId).map((i) => i.id));
@@ -125,7 +128,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
           await tx.priceInquiryItem.update({ where: { id: itemId }, data: base });
         } else {
           nextLine++;
-          itemId = (await tx.priceInquiryItem.create({ data: { inquiryId: id, lineNumber: nextLine, ...base } })).id;
+          itemId = (await tx.priceInquiryItem.create({ data: { inquiryId: id, lineNumber: nextLine, soItemId: it.soItemId || null, ...base } })).id;
         }
 
         for (const [supplierId, q] of Object.entries(it.quotes || {})) {
@@ -165,7 +168,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const existing = await prisma.priceInquiry.findUnique({ where: { id } });
-    if (!existing || existing.deletedAt) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (!existing || existing.deletedAt) return NextResponse.json({ error: "Price inquiry not found" }, { status: 404 });
     if (!(await checkAccess(existing.companyId))) return NextResponse.json({ error: "No access" }, { status: 403 });
     await prisma.priceInquiry.update({ where: { id }, data: { deletedAt: new Date() } });
     return NextResponse.json({ success: true });

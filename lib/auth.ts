@@ -2,6 +2,7 @@ import { type NextAuthOptions, type DefaultSession } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
+import { CHECK_FAILED } from "./sign-in";
 import { z } from "zod";
 
 declare module "next-auth" {
@@ -32,48 +33,21 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        if (!credentials) return null;
-
+        const typed = loginSchema.safeParse(credentials);
+        if (!typed.success) return null;
         try {
-          const parsed = loginSchema.parse(credentials);
           const user = await prisma.user.findUnique({
-            where: { email: parsed.email },
-            include: {
-              memberships: {
-                include: {
-                  company: true,
-                  role: true,
-                },
-              },
-            },
+            where: { email: typed.data.email },
+            select: { id: true, email: true, name: true, password: true, isActive: true, memberships: { where: { isActive: true }, select: { id: true } } },
           });
-
-          if (!user || !user.isActive) {
-            return null;
-          }
-
-          const passwordMatch = await bcrypt.compare(
-            parsed.password,
-            user.password
-          );
-
-          if (!passwordMatch) {
-            return null;
-          }
-
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { lastLogin: new Date() },
-          });
-
-          return {
-            id: user.id,
-            email: user.email,
-            name: user.name,
-            memberships: user.memberships,
-          };
+          if (!user || !user.isActive || user.memberships.length === 0) return null;
+          if (!(await bcrypt.compare(typed.data.password, user.password))) return null;
+          await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } });
+          return { id: user.id, email: user.email, name: user.name };
         } catch (error) {
-          return null;
+          // The message ends up in the address bar, so it must not carry details of the failure.
+          console.error("Login check failed:", error);
+          throw new Error(CHECK_FAILED);
         }
       },
     }),

@@ -36,11 +36,11 @@ export function unregisteredMessage(list: UnregisteredPart[]) {
   const shown = list
     .slice(0, 6)
     .map((u) => {
-      const label = u.partNumber ? `"${u.partNumber}"` : "(kosong)";
-      return `baris ${u.line} ${label}${u.suggestions.length ? ` — mirip: ${u.suggestions.join(", ")}` : ""}`;
+      const label = u.partNumber ? `"${u.partNumber}"` : "(empty)";
+      return `line ${u.line} ${label}${u.suggestions.length ? `, similar to ${u.suggestions.join(", ")}` : ""}`;
     })
     .join("; ");
-  return `Part number wajib terdaftar di master sparepart. Belum terdaftar: ${shown}${list.length > 6 ? `; dan ${list.length - 6} lainnya` : ""}.`;
+  return `Part numbers must be registered in the spare part master. Not registered: ${shown}${list.length > 6 ? `; and ${list.length - 6} more` : ""}.`;
 }
 
 // Purchase order lines must point at a master sparepart (productId) so stock, price
@@ -64,5 +64,13 @@ export async function findUnlinkedProductLines(
 }
 
 export function unlinkedProductMessage(lines: number[]) {
-  return `Item baris ${lines.join(", ")} belum terhubung ke master sparepart. Cari di Master Sparepart, atau daftarkan dulu sebagai item baru.`;
+  return `Lines ${lines.join(", ")} have no registered part number. Choose one from the product list, or register the item first.`;
+}
+
+/** Adds the part number of the linked product to each line, for lines that only store the product id. */
+export async function withPartNumbers<T extends { productId: string | null }>(db: Db, items: T[]): Promise<(T & { partNumber: string | null })[]> {
+  const ids = [...new Set(items.map((i) => i.productId).filter((v): v is string => !!v))];
+  const rows = ids.length ? await db.product.findMany({ where: { id: { in: ids } }, select: { id: true, sku: true } }) : [];
+  const sku = new Map(rows.map((p) => [p.id, p.sku]));
+  return items.map((i) => ({ ...i, partNumber: (i.productId && sku.get(i.productId)) || null }));
 }

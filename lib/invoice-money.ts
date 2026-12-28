@@ -11,6 +11,8 @@
  * paidAmount - pphAmount.
  */
 
+import { daysPast } from "./due";
+
 // Accepts Prisma's Decimal (or any value with a usable Number() conversion),
 // plain numbers, or numeric strings — call sites pass Decimal fields straight through.
 type Numeric = number | string | { toString(): string };
@@ -42,10 +44,10 @@ const EPS = 0.5; // rupiah rounding tolerance shared by every money comparison i
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export const PAYMENT_STATE_LABEL: Record<PaymentState, string> = {
-  unpaid: "Belum dibayar",
-  partial: "Dibayar sebagian",
-  paid: "Lunas",
-  overpaid: "Kelebihan bayar",
+  unpaid: "Unpaid",
+  partial: "Partially paid",
+  paid: "Paid",
+  overpaid: "Overpayment",
 };
 
 export function computeInvoiceMoney(row: MoneyRow, now: Date = new Date()): InvoiceMoney {
@@ -62,9 +64,9 @@ export function computeInvoiceMoney(row: MoneyRow, now: Date = new Date()): Invo
   else if (totalCredited > EPS) paymentState = "partial";
   else paymentState = "unpaid";
 
-  const dueDate = row.dueDate ? new Date(row.dueDate) : null;
-  const isOverdue = !isCancelled && (paymentState === "unpaid" || paymentState === "partial") && !!dueDate && dueDate.getTime() < now.getTime();
-  const daysOverdue = isOverdue && dueDate ? Math.max(0, Math.floor((now.getTime() - dueDate.getTime()) / 86400000)) : 0;
+  const past = daysPast(row.dueDate, now);
+  const isOverdue = !isCancelled && (paymentState === "unpaid" || paymentState === "partial") && past > 0;
+  const daysOverdue = isOverdue ? past : 0;
 
   return {
     grandTotal,
@@ -92,11 +94,11 @@ export function computeInvoiceMoney(row: MoneyRow, now: Date = new Date()): Invo
 export type AgingBucket = "not_due" | "1-30" | "31-60" | "61-90" | "90+";
 
 export const AGING_BUCKET_LABEL: Record<AgingBucket, string> = {
-  not_due: "Belum jatuh tempo",
-  "1-30": "1-30 hari",
-  "31-60": "31-60 hari",
-  "61-90": "61-90 hari",
-  "90+": "> 90 hari",
+  not_due: "Not due yet",
+  "1-30": "1-30 days late",
+  "31-60": "31-60 days late",
+  "61-90": "61-90 days late",
+  "90+": "More than 90 days late",
 };
 
 /** Aging bucket for the AR workbench (Tahap 2). Only meaningful when there is still a balance due. */

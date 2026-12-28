@@ -1,79 +1,64 @@
-import { prisma } from "@/lib/db";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { canDecideApprovals } from "@/lib/approval";
-import { guard } from "@/lib/rbac";
+import { describeLog } from "@/lib/activity";
 import { entityCompanyId } from "@/lib/company-access";
+import { prisma } from "@/lib/db";
+import { getAccess, guard } from "@/lib/rbac";
+
+const DAY = 86_400_000;
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["admin"], "view"); if (denied) return denied; }
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const user = await prisma.user.findUnique({ where: { email: session.user.email } });
-    if (!user || !(await canDecideApprovals(user.id))) {
-      return NextResponse.json({ error: "Hanya Owner atau Admin yang dapat melihat audit log" }, { status: 403 });
-    }
+    const denied = await guard(["admin"], "view");
+    if (denied) return denied;
+    const access = await getAccess();
+    if (!access) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const url = new URL(req.url);
-    const entityType = url.searchParams.get("entityType");
-    const action = url.searchParams.get("action");
-    const q = url.searchParams.get("q");
-    const from = url.searchParams.get("from");
-    const to = url.searchParams.get("to");
-    const offset = Number(url.searchParams.get("offset") || 0);
-    const limit = Math.min(Number(url.searchParams.get("limit") || 50), 200);
+    const params = new URL(req.url).searchParams;
+    const entityType = params.get("entityType");
+    const action = params.get("action");
+    const q = params.get("q");
+    const from = params.get("from");
+    const to = params.get("to");
+    const offset = Math.max(0, Number(params.get("offset")) || 0);
+    const limit = Math.min(Math.max(1, Number(params.get("limit")) || 50), 200);
 
     const where = {
       ...(entityType ? { entityType } : {}),
       ...(action ? { action } : {}),
       ...(q ? { description: { contains: q, mode: "insensitive" as const } } : {}),
-      ...(from || to
-        ? {
-            createdAt: {
-              ...(from ? { gte: new Date(from) } : {}),
-              ...(to ? { lt: new Date(new Date(to).getTime() + 86400000) } : {}),
-            },
-          }
-        : {}),
+      ...(from || to ? { createdAt: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lt: new Date(new Date(to).getTime() + DAY) } : {}) } } : {}),
     };
 
-    const rows = await prisma.auditLog.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip: offset,
-      take: limit,
-      include: { user: { select: { name: true, email: true } } },
-    });
-    const companyIds = (await prisma.userMembership.findMany({
-      where: { userId: user.id, isActive: true },
-      select: { companyId: true },
-    })).map((membership) => membership.companyId);
-    const visibleRows = (await Promise.all(rows.map(async (row) => {
-      const companyId = await entityCompanyId(prisma, row.entityType, row.entityId);
-      return companyId && companyIds.includes(companyId) ? row : null;
-    }))).filter((row): row is (typeof rows)[number] => row !== null);
+    const mine = (await prisma.userMembership.findMany({ where: { userId: access.userId, isActive: true }, select: { companyId: true } })).map((m) => m.companyId);
+    const [rows, total, elsewhere] = await Promise.all([
+      prisma.auditLog.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: offset, take: limit, include: { user: { select: { name: true, email: true } } } }),
+      prisma.auditLog.count({ where }),
+      prisma.company.count({ where: { id: { notIn: mine } } }),
+    ]);
 
-    return NextResponse.json({
-      total: visibleRows.length,
-      rows: visibleRows.map((r) => ({
-        id: r.id,
-        createdAt: r.createdAt,
-        // A resolved user wins; otherwise the row's own recorded actor (e.g. an
-        // import script's createdBy email) beats a bare, untraceable "Sistem"
-        // (Tahap 8 audit).
-        user: r.user ? r.user.name || r.user.email : r.actorLabel ? `${r.actorLabel} (proses otomatis)` : "Sistem",
-        entityType: r.entityType,
-        entityId: r.entityId,
-        action: r.action,
-        description: r.description,
-        oldValue: r.oldValue ? JSON.parse(r.oldValue) : null,
-        newValue: r.newValue ? JSON.parse(r.newValue) : null,
-      })),
-    });
+    const visible = elsewhere ? await ofCompanies(rows, mine) : rows;
+    const ids = visible.flatMap((r) => [r.oldValue, r.newValue]).flatMap((json) => json?.match(/"(?:roleId|userId)":"([^"]+)"/g) ?? []).map((pair) => pair.split('"')[3]);
+    const [people, roles] = ids.length
+      ? await Promise.all([prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } }), prisma.role.findMany({ select: { id: true, name: true } })])
+      : [[], []];
+    const seats = visible.filter((r) => r.entityType === "UserMembership").map((r) => r.entityId);
+    const members = seats.length ? await prisma.userMembership.findMany({ where: { id: { in: seats } }, select: { id: true, user: { select: { name: true, email: true } } } }) : [];
+    const names = new Map([
+      ...people.map((p) => [p.id, p.name || p.email] as const),
+      ...roles.map((r) => [r.id, r.name] as const),
+      ...members.map((m) => [m.id, m.user.name || m.user.email] as const),
+    ]);
+
+    return NextResponse.json({ total, rows: visible.map((r) => describeLog(r, names)) });
   } catch (error) {
     console.error("GET /api/audit-logs error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
+}
+
+/** Keeps rows of these companies. Exports and deleted records no longer lead to one, so those follow the person who did it. */
+async function ofCompanies<T extends { entityType: string; entityId: string; userId: string | null }>(rows: T[], companies: string[]) {
+  const colleagues = new Set((await prisma.userMembership.findMany({ where: { companyId: { in: companies } }, select: { userId: true } })).map((m) => m.userId));
+  const owners = await Promise.all(rows.map((r) => entityCompanyId(prisma, r.entityType, r.entityId)));
+  return rows.filter((r, i) => (owners[i] ? companies.includes(owners[i]) : !!r.userId && colleagues.has(r.userId)));
 }

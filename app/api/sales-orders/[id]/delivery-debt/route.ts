@@ -20,11 +20,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!so || !(await userHasCompanyAccess(prisma, session.user.id, so.companyId))) {
       return NextResponse.json({ error: "Sales order not found" }, { status: 404 });
     }
-    if (so.status === "cancelled") return NextResponse.json({ error: "SO sudah dibatalkan" }, { status: 400 });
+    if (so.status === "cancelled") return NextResponse.json({ error: "The SO has been cancelled" }, { status: 400 });
 
     if (action === "acknowledge") {
       const text = typeof note === "string" ? note.trim() : "";
-      if (!text) return NextResponse.json({ error: "Isi alasan hutang kirim (mis. stok kurang 1 pcs)" }, { status: 400 });
+      if (!text) return NextResponse.json({ error: "Enter the reason for the back order (e.g. short 1 pc in stock)" }, { status: 400 });
       await prisma.salesOrder.update({ where: { id }, data: { deliveryDebtAt: new Date(), deliveryDebtNote: text } });
       return NextResponse.json({ ok: true });
     }
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       await prisma.salesOrder.update({ where: { id }, data: { deliveryDebtAt: null, deliveryDebtNote: null } });
       return NextResponse.json({ ok: true });
     }
-    return NextResponse.json({ error: "Aksi tidak dikenal" }, { status: 400 });
+    return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
     console.error("POST /api/sales-orders/[id]/delivery-debt error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

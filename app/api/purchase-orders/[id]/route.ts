@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { ApprovalRequiredError, assertReleaseAllowed } from "@/lib/approval";
 import { guard } from "@/lib/rbac";
-import { findUnlinkedProductLines, unlinkedProductMessage } from "@/lib/part-registry";
+import { findUnlinkedProductLines, unlinkedProductMessage, withPartNumbers } from "@/lib/part-registry";
 import { ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 
 const AUTO_GR_TRIGGER_STATUSES = new Set(["sent", "confirmed"]);
@@ -34,10 +34,10 @@ export async function GET(
     });
 
     if (!purchaseOrder) {
-      return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
+      return NextResponse.json({ error: "Purchase Order not found" }, { status: 404 });
     }
 
-    return NextResponse.json(purchaseOrder);
+    return NextResponse.json({ ...purchaseOrder, items: await withPartNumbers(prisma, purchaseOrder.items) });
   } catch (error) {
     console.error("GET /api/purchase-orders/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -75,8 +75,15 @@ export async function PUT(
     } = body;
 
     const existing = await prisma.purchaseOrder.findUnique({ where: { id }, include: { items: true, sources: { select: { soId: true } } } });
-    if (!existing) return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
+    if (!existing) return NextResponse.json({ error: "Purchase Order not found" }, { status: 404 });
     if (items) {
+      for (const line of existing.items) {
+        const received = Number(line.receivedQty);
+        if (received <= 0) continue;
+        const next = items.find((i: any) => i.id === line.id);
+        if (!next) return NextResponse.json({ error: `${received} of "${line.description}" already received, so its line cannot be deleted.` }, { status: 400 });
+        if (Number(next.quantity) < received) return NextResponse.json({ error: `The quantity of "${line.description}" cannot go below ${received}, which has already been received.` }, { status: 400 });
+      }
       const bad = await findUnlinkedProductLines(prisma, existing.companyId, items);
       if (bad.length) return NextResponse.json({ error: unlinkedProductMessage(bad), code: "PRODUCT_NOT_LINKED" }, { status: 400 });
     }
@@ -95,31 +102,34 @@ export async function PUT(
       poSoIds.length ? (await prisma.salesOrderItem.findMany({ where: { soId: { in: poSoIds } }, select: { id: true } })).map((x) => x.id) : []
     );
 
+    // Receipts and bills point at these line ids, and the received and billed counts live on them.
+    const kept = new Map(existing.items.map((line) => [line.id, line]));
+    // Ordering more on a PO that was already complete opens it again; other edits leave it closed.
+    const more = !!items && !status && ["received", "invoiced"].includes(existing.status) && items.some((i: any) => Number(i.quantity) > Number(kept.get(i.id)?.quantity ?? 0));
+    const reopened = existing.items.some((line) => Number(line.receivedQty) > 0) ? "partial_received" : "confirmed";
     const purchaseOrder = await prisma.$transaction(async (tx) => {
-      if (items) {
-        await tx.purchaseOrderItem.deleteMany({ where: { poId: id } });
-      }
-
       const updated = await tx.purchaseOrder.update({
         where: { id },
         data: {
           supplierId,
-          projectId: projectId || null,
+          projectId: projectId === undefined ? undefined : projectId || null,
           soId: soId || existing.soId || existing.sources[0]?.soId || null,
           poDate: poDate ? new Date(poDate) : undefined,
-          deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
+          deliveryDate: deliveryDate === undefined ? undefined : deliveryDate ? new Date(deliveryDate) : null,
           paymentTerms,
-          shipToAddress: shipToAddress || null,
+          shipToAddress: shipToAddress === undefined ? undefined : shipToAddress || null,
           ...(ppnPercent !== undefined ? { ppnPercent } : {}),
           ...(pphPercent !== undefined ? { pphPercent } : {}),
           ...(dpPercent !== undefined ? { dpPercent: Math.min(Math.max(Number(dpPercent) || 0, 0), 100) } : {}),
           ...(revisionNumber !== undefined ? { revisionNumber } : {}),
-          status,
+          status: more ? reopened : status,
           notes,
           ...(items
             ? {
                 items: {
+                  deleteMany: {},
                   create: items.map((item: any, index: number) => ({
+                    ...(kept.has(item.id) ? { id: item.id, receivedQty: kept.get(item.id)!.receivedQty, invoicedQty: kept.get(item.id)!.invoicedQty } : {}),
                     productId: item.productId || null,
                     soItemId: item.soItemId && validSoItemIds.has(item.soItemId) ? item.soItemId : null,
                     lineNumber: index + 1,
@@ -138,8 +148,10 @@ export async function PUT(
         include: { items: true, supplier: true },
       });
 
-      // Raise (or re-sync) the draft GR waiting for SCM once this PO is out to the vendor.
-      if (AUTO_GR_TRIGGER_STATUSES.has(updated.status) || items) {
+      // Raise (or re-sync) the draft GR waiting for SCM once this PO is out to the vendor, and drop it when nothing more is expected.
+      if (["draft", "cancelled", "received", "invoiced"].includes(updated.status)) {
+        await tx.goodsReceipt.updateMany({ where: { poId: id, deletedAt: null, autoCreated: true, stockApplied: false }, data: { deletedAt: new Date() } });
+      } else if (AUTO_GR_TRIGGER_STATUSES.has(updated.status) || items) {
         await ensureAutoGoodsReceipt(tx, id, session.user!.email!);
       }
 

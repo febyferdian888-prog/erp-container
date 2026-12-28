@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { prisma } from "./db";
+import { MOVEMENT_REASON, word } from "@/lib/labels";
 import type { Area } from "./rbac-shared";
 
 type Cell = string | number | boolean | Date | null;
@@ -140,66 +141,66 @@ async function withItems(
 export const DATASETS: Dataset[] = [
   // ---- penjualan
   {
-    key: "customers", label: "Customer", group: "Penjualan", area: "sales", dated: false,
-    load: async (ctx) => [{ name: "Customer", rows: (await fetchAll(prisma.customer, { where: co(ctx), orderBy: { code: "asc" } })).map((r) => flat(r)) }],
+    key: "customers", label: "Customers", group: "Sales", area: "sales", dated: false,
+    load: async (ctx) => [{ name: "Customers", rows: (await fetchAll(prisma.customer, { where: co(ctx), orderBy: { code: "asc" } })).map((r) => flat(r)) }],
   },
   {
-    key: "rfqs", label: "RFQ", group: "Penjualan", area: "sales", dated: true,
+    key: "rfqs", label: "RFQs", group: "Sales", area: "sales", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.rFQ, include: { customer: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "requestDate",
-      sheet: "RFQ", itemSheet: "RFQ Item", numberKey: "number", headExtras: (r) => ({ Customer: name(r.customer) }),
+      sheet: "RFQs", itemSheet: "RFQ Item", numberKey: "number", headExtras: (r) => ({ Customer: name(r.customer) }),
     }),
   },
   {
-    key: "quotations", label: "Quotation", group: "Penjualan", area: "sales", dated: true,
+    key: "quotations", label: "Quotations", group: "Sales", area: "sales", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.quotation, include: { customer: true, rfq: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "quotationDate",
-      sheet: "Quotation", itemSheet: "Quotation Item", numberKey: "number",
+      sheet: "Quotations", itemSheet: "Quotation Item", numberKey: "number",
       headExtras: (r) => ({ Customer: name(r.customer), "RFQ Number": r.rfq?.number ?? null }),
     }),
   },
   {
-    key: "sales-orders", label: "Sales Order", group: "Penjualan", area: "sales", dated: true,
+    key: "sales-orders", label: "Sales Orders", group: "Sales", area: "sales", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.salesOrder, include: { customer: true, quotation: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "poDate",
-      sheet: "Sales Order", itemSheet: "SO Item", numberKey: "soNumber",
+      sheet: "Sales Orders", itemSheet: "SO Item", numberKey: "soNumber",
       headExtras: (r) => ({ Customer: name(r.customer), "Quotation Number": r.quotation?.number ?? null }),
       itemExtras: (_i, p) => ({ "Customer PO Number": p.poNumber }),
     }),
   },
   {
-    key: "deliveries", label: "Surat Jalan", group: "Penjualan", area: "sales", dated: true,
+    key: "deliveries", label: "Delivery Orders", group: "Sales", area: "sales", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.delivery, include: { customer: true, salesOrder: true, warehouse: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "deliveryDate",
-      sheet: "Surat Jalan", itemSheet: "SJ Item", numberKey: "deliveryNumber",
+      sheet: "Delivery Orders", itemSheet: "DO Item", numberKey: "deliveryNumber",
       headExtras: (r) => ({ Customer: name(r.customer), "SO Number": r.salesOrder?.soNumber ?? null, Warehouse: name(r.warehouse) }),
     }),
   },
   // ---- pengadaan & stok
   {
-    key: "suppliers", label: "Vendor", group: "Pengadaan & stok", area: "purchasing", dated: false,
-    load: async (ctx) => [{ name: "Vendor", rows: (await fetchAll(prisma.supplier, { where: co(ctx), orderBy: { code: "asc" } })).map((r) => flat(r)) }],
+    key: "suppliers", label: "Vendors", group: "Procurement & stock", area: "purchasing", dated: false,
+    load: async (ctx) => [{ name: "Vendors", rows: (await fetchAll(prisma.supplier, { where: co(ctx), orderBy: { code: "asc" } })).map((r) => flat(r)) }],
   },
   {
-    key: "products", label: "Master sparepart dan stok", group: "Pengadaan & stok", area: "purchasing", dated: false,
+    key: "products", label: "Products and stock", group: "Procurement & stock", area: "purchasing", dated: false,
     load: async (ctx) => {
       const products = await fetchAll(prisma.product, { where: co(ctx), include: { unit: true, category: true }, orderBy: { sku: "asc" } });
       const stock = await prisma.stock.findMany({ where: { warehouse: co(ctx) }, include: { warehouse: true, product: true, location: true }, orderBy: { updatedAt: "desc" } });
       return [
-        { name: "Sparepart", rows: products.map((p) => flat(p, { Unit: p.unit?.code ?? null, Category: name(p.category) })) },
-        { name: "Stok", rows: stock.map((s) => ({ Warehouse: s.warehouse.name, SKU: s.product.sku, Product: s.product.name, Location: s.location?.name ?? null, Quantity: Number(s.quantity) })) },
+        { name: "Spare part", rows: products.map((p) => flat(p, { Unit: p.unit?.code ?? null, Category: name(p.category) })) },
+        { name: "Stock", rows: stock.map((s) => ({ Warehouse: s.warehouse.name, SKU: s.product.sku, Product: s.product.name, Location: s.location?.name ?? null, Quantity: Number(s.quantity) })) },
       ];
     },
   },
   {
-    key: "purchase-requests", label: "Purchase Request", group: "Pengadaan & stok", area: "purchasing", dated: true,
+    key: "purchase-requests", label: "Purchase Requests", group: "Procurement & stock", area: "purchasing", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.purchaseRequest, include: { project: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "requestDate",
-      sheet: "Purchase Request", itemSheet: "PR Item", numberKey: "requestNumber", headExtras: (r) => ({ Project: r.project?.projectName ?? null }),
+      sheet: "Purchase Requests", itemSheet: "PR Item", numberKey: "requestNumber", headExtras: (r) => ({ Project: r.project?.projectName ?? null }),
     }),
   },
   {
-    key: "price-inquiries", label: "Perbandingan harga vendor", group: "Pengadaan & stok", area: "purchasing", dated: true,
+    key: "price-inquiries", label: "Price comparison", group: "Procurement & stock", area: "purchasing", dated: true,
     load: async (ctx) => {
       const rows = await fetchAll(prisma.priceInquiry, {
         where: { ...co(ctx), ...range("inquiryDate", ctx) },
@@ -215,68 +216,68 @@ export const DATASETS: Dataset[] = [
             quotes.push({
               "Inquiry Number": r.number, "Part Number": i.partNumber, Description: i.description, Quantity: Number(i.quantity), Unit: i.unit,
               Vendor: q.supplier.name, "Unit Price": Number(q.unitPrice), "Lead Time Days": q.leadTimeDays,
-              Awarded: i.awardedSupplierId === q.supplierId ? "Ya" : "", "PO Number": i.purchaseOrder?.poNumber ?? null,
+              Awarded: i.awardedSupplierId === q.supplierId ? "Yes" : "", "PO Number": i.purchaseOrder?.poNumber ?? null,
             });
           }
         }
       }
-      return [{ name: "Permintaan Harga", rows: head }, { name: "Penawaran Vendor", rows: quotes }];
+      return [{ name: "Price Inquiries", rows: head }, { name: "Vendor Quotes", rows: quotes }];
     },
   },
   {
-    key: "purchase-orders", label: "Purchase Order", group: "Pengadaan & stok", area: "purchasing", dated: true,
+    key: "purchase-orders", label: "Purchase Orders", group: "Procurement & stock", area: "purchasing", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.purchaseOrder, include: { supplier: true, salesOrder: true, purchaseRequest: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "poDate",
-      sheet: "Purchase Order", itemSheet: "PO Item", numberKey: "poNumber",
+      sheet: "Purchase Orders", itemSheet: "PO Item", numberKey: "poNumber",
       headExtras: (r) => ({ Vendor: name(r.supplier), "SO Number": r.salesOrder?.soNumber ?? null, "PR Number": r.purchaseRequest?.requestNumber ?? null }),
     }),
   },
   {
-    key: "goods-receipts", label: "Penerimaan barang", group: "Pengadaan & stok", area: "purchasing", dated: true,
+    key: "goods-receipts", label: "Goods receipts", group: "Procurement & stock", area: "purchasing", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.goodsReceipt, include: { purchaseOrder: true, warehouse: true, items: true }, dateField: "receiptDate",
-      sheet: "Goods Receipt", itemSheet: "GR Item", numberKey: "receiptNumber",
+      sheet: "Goods Receipts", itemSheet: "GR Item", numberKey: "receiptNumber",
       headExtras: (r) => ({ "PO Number": r.purchaseOrder?.poNumber ?? null, Warehouse: name(r.warehouse) }),
     }),
   },
   {
-    key: "stock-movements", label: "Pergerakan stok", group: "Pengadaan & stok", area: "purchasing", dated: true,
+    key: "stock-movements", label: "Stock movements", group: "Procurement & stock", area: "purchasing", dated: true,
     load: async (ctx) => {
       const rows = await prisma.stockMovement.findMany({
         where: { warehouse: co(ctx), ...range("createdAt", ctx) },
         include: { warehouse: true, product: true, unit: true },
         orderBy: { createdAt: "asc" },
       });
-      return [{ name: "Pergerakan Stok", rows: rows.map((m) => flat(m as unknown as Record<string, unknown>, { Warehouse: m.warehouse.name, SKU: m.product.sku, Product: m.product.name, Unit: m.unit.code })) }];
+      return [{ name: "Stock Movements", rows: rows.map((m) => flat({ ...m, reason: word(MOVEMENT_REASON, m.reason) }, { Warehouse: m.warehouse.name, SKU: m.product.sku, Product: m.product.name, Unit: m.unit.code })) }];
     },
   },
   // ---- keuangan
   {
-    key: "invoices", label: "Invoice", group: "Keuangan", area: "finance", dated: true,
+    key: "invoices", label: "Invoices", group: "Finance", area: "finance", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.invoice, include: { customer: true, salesOrder: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "invoiceDate",
-      sheet: "Invoice", itemSheet: "Invoice Item", numberKey: "invoiceNumber",
+      sheet: "Invoices", itemSheet: "Invoice Item", numberKey: "invoiceNumber",
       headExtras: (r) => ({ Customer: name(r.customer), "SO Number": r.salesOrder?.soNumber ?? null }),
     }),
   },
   {
-    key: "payments", label: "Kwitansi dan pembayaran vendor", group: "Keuangan", area: "finance", dated: true,
+    key: "payments", label: "Receipts and vendor payments", group: "Finance", area: "finance", dated: true,
     load: async (ctx) => {
       const rows = await prisma.payment.findMany({ where: { ...co(ctx), ...range("paymentDate", ctx) }, include: { customer: true, supplier: true }, orderBy: { paymentDate: "asc" } });
-      return [{ name: "Pembayaran", rows: rows.map((p) => flat(p as unknown as Record<string, unknown>, { Type: p.supplierId ? "Bayar ke vendor" : "Terima dari customer", Party: p.supplier?.name ?? p.customer?.name ?? null })) }];
+      return [{ name: "Payments", rows: rows.map((p) => flat(p as unknown as Record<string, unknown>, { Type: p.supplierId ? "Pay to vendor" : "Receive from customer", Party: p.supplier?.name ?? p.customer?.name ?? null })) }];
     },
   },
   {
-    key: "bills", label: "Bill vendor", group: "Keuangan", area: "finance", dated: true,
+    key: "bills", label: "Vendor bills", group: "Finance", area: "finance", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.bill, include: { supplier: true, purchaseOrder: true, salesOrder: true, items: { orderBy: { lineNumber: "asc" }, include: { salesOrder: true } } }, dateField: "billDate",
-      sheet: "Bill Vendor", itemSheet: "Bill Item", numberKey: "billNumber",
+      sheet: "Vendor Bills", itemSheet: "Bill Item", numberKey: "billNumber",
       headExtras: (r) => ({ Vendor: name(r.supplier), "PO Number": r.purchaseOrder?.poNumber ?? null, "SO Number": r.salesOrder?.soNumber ?? null }),
       itemExtras: (i) => ({ "Item SO Number": i.salesOrder?.soNumber ?? null }),
     }),
   },
   {
-    key: "journal-entries", label: "Jurnal dan chart of accounts", group: "Keuangan", area: "finance", dated: true,
+    key: "journal-entries", label: "Journals and chart of accounts", group: "Finance", area: "finance", dated: true,
     load: async (ctx) => {
       const [coa, entries] = await Promise.all([
         fetchAll(prisma.chartOfAccount, { where: co(ctx), orderBy: { accountCode: "asc" } }),
@@ -293,20 +294,20 @@ export const DATASETS: Dataset[] = [
         }
       }
       return [
-        { name: "Jurnal", rows: lines },
+        { name: "Journals", rows: lines },
         { name: "Chart of Accounts", rows: coa.map((a) => flat(a)) },
       ];
     },
   },
   // ---- operasional
   {
-    key: "projects", label: "Proyek", group: "Operasional", area: "operational", dated: false,
-    load: async (ctx) => [{ name: "Proyek", rows: (await fetchAll(prisma.project, { where: co(ctx), include: { customer: true }, orderBy: { projectNumber: "asc" } })).map((r) => flat(r, { Customer: name(r.customer) })) }],
+    key: "projects", label: "Projects", group: "Operations", area: "operational", dated: false,
+    load: async (ctx) => [{ name: "Projects", rows: (await fetchAll(prisma.project, { where: co(ctx), include: { customer: true }, orderBy: { projectNumber: "asc" } })).map((r) => flat(r, { Customer: name(r.customer) })) }],
   },
   {
-    key: "boms", label: "BOM", group: "Operasional", area: "operational", dated: false,
-    load: async () => {
-      const boms = await prisma.bOM.findMany({ include: { project: true, items: { include: { product: true, unit: true } } } });
+    key: "boms", label: "BOMs", group: "Operations", area: "operational", dated: false,
+    load: async (ctx) => {
+      const boms = await prisma.bOM.findMany({ where: { project: co(ctx) }, include: { project: true, items: { include: { product: true, unit: true } } } });
       const head: Record<string, Cell>[] = [];
       const items: Record<string, Cell>[] = [];
       for (const b of boms) {
@@ -317,42 +318,42 @@ export const DATASETS: Dataset[] = [
     },
   },
   {
-    key: "work-orders", label: "SPK", group: "Operasional", area: "operational", dated: false,
-    load: async (ctx) => [{ name: "SPK", rows: (await fetchAll(prisma.workOrder, { where: co(ctx), include: { project: true } })).map((r) => flat(r, { Project: r.project?.projectName ?? null })) }],
+    key: "work-orders", label: "Work Orders", group: "Operations", area: "operational", dated: false,
+    load: async (ctx) => [{ name: "Work Orders", rows: (await fetchAll(prisma.workOrder, { where: co(ctx), include: { project: true } })).map((r) => flat(r, { Project: r.project?.projectName ?? null })) }],
   },
   // ---- HR
   {
-    key: "employees", label: "Karyawan", group: "HR", area: "hr", dated: false,
-    load: async (ctx) => [{ name: "Karyawan", rows: (await fetchAll(prisma.employee, { where: co(ctx) })).map((r) => flat(r)) }],
+    key: "employees", label: "Employees", group: "HR", area: "hr", dated: false,
+    load: async (ctx) => [{ name: "Employees", rows: (await fetchAll(prisma.employee, { where: co(ctx) })).map((r) => flat(r)) }],
   },
   {
-    key: "leaves", label: "Cuti", group: "HR", area: "hr", dated: false,
-    load: async (ctx) => [{ name: "Cuti", rows: (await prisma.leave.findMany({ where: { employee: co(ctx) }, include: { employee: true } })).map((r) => flat(r as unknown as Record<string, unknown>, { Employee: (r.employee as { name?: string; fullName?: string }).name ?? (r.employee as { fullName?: string }).fullName ?? null })) }],
+    key: "leaves", label: "Leave", group: "HR", area: "hr", dated: false,
+    load: async (ctx) => [{ name: "Leave", rows: (await prisma.leave.findMany({ where: { employee: co(ctx) }, include: { employee: true } })).map((r) => flat(r as unknown as Record<string, unknown>, { Employee: (r.employee as { name?: string; fullName?: string }).name ?? (r.employee as { fullName?: string }).fullName ?? null })) }],
   },
   {
-    key: "reimbursements", label: "Reimbursement", group: "HR", area: "hr", dated: false,
-    load: async (ctx) => [{ name: "Reimbursement", rows: (await prisma.reimbursement.findMany({ where: { employee: co(ctx) }, include: { employee: true, project: true } })).map((r) => flat(r as unknown as Record<string, unknown>, { Employee: (r.employee as { name?: string; fullName?: string }).name ?? (r.employee as { fullName?: string }).fullName ?? null, Project: r.project?.projectName ?? null })) }],
+    key: "reimbursements", label: "Reimbursements", group: "HR", area: "hr", dated: false,
+    load: async (ctx) => [{ name: "Reimbursements", rows: (await prisma.reimbursement.findMany({ where: { employee: co(ctx) }, include: { employee: true, project: true } })).map((r) => flat(r as unknown as Record<string, unknown>, { Employee: (r.employee as { name?: string; fullName?: string }).name ?? (r.employee as { fullName?: string }).fullName ?? null, Project: r.project?.projectName ?? null })) }],
   },
   // ---- pengaturan
   {
-    key: "audit-log", label: "Audit log", group: "Pengaturan", area: "admin", dated: true,
+    key: "audit-log", label: "Audit log", group: "Settings", area: "admin", dated: true,
     load: async (ctx) => {
       const rows = await prisma.auditLog.findMany({ where: range("createdAt", ctx), include: { user: { select: { name: true, email: true } } }, orderBy: { createdAt: "asc" }, take: 50000 });
-      return [{ name: "Audit Log", rows: rows.map((r) => ({ Time: r.createdAt, User: r.user ? r.user.name || r.user.email : "Sistem", Action: r.action, Type: r.entityType, Description: r.description, "Old Value": r.oldValue, "New Value": r.newValue })) }];
+      return [{ name: "Audit Log", rows: rows.map((r) => ({ Time: r.createdAt, User: r.user ? r.user.name || r.user.email : "System", Action: r.action, Type: r.entityType, Description: r.description, "Old Value": r.oldValue, "New Value": r.newValue })) }];
     },
   },
   {
-    key: "team", label: "Tim dan peran", group: "Pengaturan", area: "admin", dated: false,
+    key: "team", label: "Team & roles", group: "Settings", area: "admin", dated: false,
     load: async (ctx) => {
       const rows = await prisma.userMembership.findMany({ where: co(ctx), include: { user: { select: { name: true, email: true, isActive: true, lastLogin: true } }, role: true } });
-      return [{ name: "Tim", rows: rows.map((m) => ({ Name: m.user.name, Email: m.user.email, Role: m.role.name, "Membership Active": m.isActive, "User Active": m.user.isActive, "Last Login": m.user.lastLogin })) }];
+      return [{ name: "Team", rows: rows.map((m) => ({ Name: m.user.name, Email: m.user.email, Role: m.role.name, "Membership Active": m.isActive, "User Active": m.user.isActive, "Last Login": m.user.lastLogin })) }];
     },
   },
   {
-    key: "attachments", label: "Daftar lampiran (tanpa isi file)", group: "Pengaturan", area: "admin", dated: false,
+    key: "attachments", label: "Attachment list", group: "Settings", area: "admin", dated: false,
     load: async (ctx) => {
       const rows = await prisma.attachment.findMany({ where: await attachmentScope(ctx), select: { referenceType: true, fileName: true, fileSize: true, fileType: true, uploadedAt: true }, orderBy: { uploadedAt: "asc" } });
-      return [{ name: "Lampiran", rows: rows.map((r) => ({ "Document Type": r.referenceType, "File Name": r.fileName, "Size (KB)": Math.round(r.fileSize / 1024), Type: r.fileType, Uploaded: r.uploadedAt })) }];
+      return [{ name: "Attachments", rows: rows.map((r) => ({ "Document Type": r.referenceType, "File Name": r.fileName, "Size (KB)": Math.round(r.fileSize / 1024), Type: r.fileType, Uploaded: r.uploadedAt })) }];
     },
   },
 ];
@@ -373,24 +374,24 @@ function safeSheetName(n: string, used: Set<string>) {
 
 export function buildWorkbook(sheets: Sheet[], meta: { title: string; by: string; note?: string }) {
   const wb = XLSX.utils.book_new();
-  const used = new Set<string>(["ringkasan"]);
+  const used = new Set<string>(["summary"]);
 
   const summary = [
-    ["Ekspor data ERP PT. MDA Amanah Sejahtera"],
+    ["PT. MDA Amanah Sejahtera ERP data export"],
     [meta.title],
-    ["Dibuat", new Date()],
-    ["Oleh", meta.by],
-    ...(meta.note ? [["Catatan", meta.note]] : []),
+    ["Created", new Date()],
+    ["By", meta.by],
+    ...(meta.note ? [["Note", meta.note]] : []),
     [],
-    ["Lembar", "Jumlah baris"],
+    ["Sheet", "Row count"],
     ...sheets.map((s) => [s.name, s.rows.length]),
   ];
   const sum = XLSX.utils.aoa_to_sheet(summary, { cellDates: true });
   sum["!cols"] = [{ wch: 28 }, { wch: 34 }];
-  XLSX.utils.book_append_sheet(wb, sum, "Ringkasan");
+  XLSX.utils.book_append_sheet(wb, sum, "Summary");
 
   for (const s of sheets) {
-    const rows = s.rows.length ? s.rows : [{ Info: "Tidak ada data" }];
+    const rows = s.rows.length ? s.rows : [{ Info: "No data" }];
     const ws = XLSX.utils.json_to_sheet(rows, { cellDates: true });
     const headers = Object.keys(rows[0]);
     ws["!cols"] = headers.map((h) => {

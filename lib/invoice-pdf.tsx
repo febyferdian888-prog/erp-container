@@ -1,5 +1,5 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
-import { terbilangRupiah } from "./terbilang";
+import { rupiahInWords } from "./amount-in-words";
 import { companyDetailLines } from "./company-pdf";
 
 /**
@@ -88,7 +88,7 @@ function formatIDR(n: number): string {
 }
 
 function formatDateLong(d: string): string {
-  return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+  return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 // Rough width-based line estimate so long descriptions/part numbers wrap
@@ -218,11 +218,11 @@ function TableHead() {
     <View style={styles.tableHead}>
       <Text style={[styles.th, styles.colNo]}>NO</Text>
       <Text style={[styles.th, styles.colPart]}>PART NUMBER</Text>
-      <Text style={[styles.th, styles.colDesc]}>URAIAN</Text>
+      <Text style={[styles.th, styles.colDesc]}>DESCRIPTION</Text>
       <Text style={[styles.th, styles.colQty]}>QTY</Text>
-      <Text style={[styles.th, styles.colUnit]}>SAT.</Text>
-      <Text style={[styles.th, styles.colPrice]}>HARGA</Text>
-      <Text style={[styles.th, styles.colAmount]}>JUMLAH</Text>
+      <Text style={[styles.th, styles.colUnit]}>UNIT</Text>
+      <Text style={[styles.th, styles.colPrice]}>PRICE</Text>
+      <Text style={[styles.th, styles.colAmount]}>AMOUNT</Text>
     </View>
   );
 }
@@ -243,14 +243,14 @@ function ItemRow({ item }: { item: InvoicePdfItem }) {
 
 function MetaBlock({ data }: { data: InvoicePdfData }) {
   const refLines: string[] = [];
-  if (data.poNumber) refLines.push(`Referensi PO: ${data.poNumber}`);
-  if (data.deliveryNumbers && data.deliveryNumbers.length > 0) refLines.push(`Surat jalan: ${data.deliveryNumbers.join(", ")}`);
+  if (data.poNumber) refLines.push(`PO reference: ${data.poNumber}`);
+  if (data.deliveryNumbers && data.deliveryNumbers.length > 0) refLines.push(`Delivery order: ${data.deliveryNumbers.join(", ")}`);
 
   return (
     <View>
       <View style={styles.metaBlock}>
         <View style={styles.customerCol}>
-          <Text style={styles.label}>DITAGIHKAN KEPADA</Text>
+          <Text style={styles.label}>BILLED TO</Text>
           <Text style={styles.customerName}>{data.customer.name}</Text>
           {data.customer.picName ? <Text style={styles.customerLine}>PIC: {data.customer.picName}</Text> : null}
           {data.customer.address ? <Text style={styles.customerLine}>{data.customer.address}</Text> : null}
@@ -258,16 +258,16 @@ function MetaBlock({ data }: { data: InvoicePdfData }) {
         </View>
         <View style={styles.metaCol}>
           <View style={styles.metaRow}>
-            <Text style={styles.metaKey}>Tanggal invoice</Text>
+            <Text style={styles.metaKey}>Invoice date</Text>
             <Text style={styles.metaVal}>{formatDateLong(data.invoiceDate)}</Text>
           </View>
           <View style={styles.metaRow}>
-            <Text style={styles.metaKey}>Termin</Text>
+            <Text style={styles.metaKey}>Terms</Text>
             <Text style={styles.metaVal}>{data.paymentTerms || "-"}</Text>
           </View>
           <View style={styles.metaRow}>
-            <Text style={styles.metaKey}>Metode bayar</Text>
-            <Text style={styles.metaVal}>{data.paymentMethod || "Transfer bank"}</Text>
+            <Text style={styles.metaKey}>Payment method</Text>
+            <Text style={styles.metaVal}>{data.paymentMethod || "Bank transfer"}</Text>
           </View>
         </View>
       </View>
@@ -293,41 +293,40 @@ function ClosingBlock({ data }: { data: InvoicePdfData }) {
         </View>
         {(data.pphAmount ?? 0) > 0 && (
           <View style={styles.totalsRow}>
-            <Text>PPh 23 dipotong</Text>
+            <Text>PPh 23 withheld</Text>
             <Text>-{formatIDR(data.pphAmount ?? 0)}</Text>
           </View>
         )}
         {cashPaid > 0 && (
           <View style={styles.totalsRow}>
-            <Text>Dibayar</Text>
+            <Text>Paid</Text>
             <Text>-{formatIDR(cashPaid)}</Text>
           </View>
         )}
         <View style={styles.totalBox}>
-          <Text style={styles.totalLabel}>{data.paidAmount > 0 ? "SISA TAGIHAN" : "TOTAL INVOICE"}</Text>
+          <Text style={styles.totalLabel}>{data.paidAmount > 0 ? "BALANCE DUE" : "INVOICE TOTAL"}</Text>
           <Text style={styles.totalValue}>{formatIDR(Math.max(0, balanceDue))}</Text>
         </View>
       </View>
-      <Text style={styles.terbilang}>Terbilang: {terbilangRupiah(Math.max(0, balanceDue))}</Text>
+      <Text style={styles.terbilang}>In words: {rupiahInWords(Math.max(0, balanceDue))}</Text>
 
       <View style={styles.paymentRow}>
         <View style={styles.paymentCol}>
           {data.company.bankName && data.company.bankAccount ? (
             <>
-              <Text style={styles.label}>INFORMASI PEMBAYARAN</Text>
+              <Text style={styles.label}>PAYMENT DETAILS</Text>
               <Text style={{ fontWeight: 700 }}>Bank {data.company.bankName}</Text>
               <Text style={styles.accountNo}>{data.company.bankAccount}</Text>
-              <Text>a.n. {data.company.name}</Text>
+              <Text>Account name: {data.company.name}</Text>
               <Text style={styles.paymentNote}>
-                Cantumkan nomor invoice pada berita transfer. Mohon kirim bukti transfer untuk pencocokan pembayaran.
-                Pembayaran diakui setelah dana efektif diterima.
+                Please quote the invoice number in the transfer reference and send the proof of transfer so the payment can be matched. Payment is recognised once cleared funds are received.
               </Text>
             </>
           ) : null}
         </View>
         <View style={styles.signCol}>
           <Text>{[data.company.city, formatDateLong(data.invoiceDate)].filter(Boolean).join(", ")}</Text>
-          <Text>Hormat kami,</Text>
+          <Text>Sincerely,</Text>
           {data.company.signatoryName ? (
             <>
               <Text style={styles.signName}>{data.company.signatoryName}</Text>
@@ -336,7 +335,7 @@ function ClosingBlock({ data }: { data: InvoicePdfData }) {
           ) : null}
         </View>
       </View>
-      {data.notes ? <Text style={{ fontSize: 7.5, color: MUTED, marginTop: 12 }}>Catatan: {data.notes}</Text> : null}
+      {data.notes ? <Text style={{ fontSize: 7.5, color: MUTED, marginTop: 12 }}>Note: {data.notes}</Text> : null}
     </View>
   );
 }
@@ -346,7 +345,7 @@ function Footer({ invoiceNumber, pageNumber, totalPages }: { invoiceNumber: stri
     <View style={styles.footer} fixed>
       <Text>{invoiceNumber}</Text>
       <Text>
-        Halaman {pageNumber}/{totalPages}
+        Page {pageNumber}/{totalPages}
       </Text>
     </View>
   );

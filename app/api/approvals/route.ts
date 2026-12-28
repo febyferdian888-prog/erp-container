@@ -6,7 +6,7 @@ import { guard } from "@/lib/rbac";
 import type { Area } from "@/lib/rbac-shared";
 import {
   APPROVAL_THRESHOLDS,
-  canDecideApprovals,
+  decider,
   documentInfo,
   isApprovalType,
   tierState,
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   try {
     const user = await actor();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const canDecide = await canDecideApprovals(user.id);
+    const mayDecide = await decider(user.id);
     const url = new URL(req.url);
     const type = url.searchParams.get("referenceType");
     const id = url.searchParams.get("referenceId");
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: "Document not found" }, { status: 404 });
       }
       const { state, tiers, threshold, currentApproval } = await tierState(prisma, type, id, info.amount);
-      return NextResponse.json({ state, approval: currentApproval, tiers, threshold, amount: info.amount, canDecide });
+      return NextResponse.json({ state, approval: currentApproval, tiers, threshold, amount: info.amount, canDecide: tiers.some((t) => t.status === "pending" && mayDecide(t.role)) });
     }
 
     const rows = await prisma.approval.findMany({
@@ -58,10 +58,10 @@ export async function GET(req: NextRequest) {
       return u ? u.name || u.email : null;
     };
     return NextResponse.json({
-      canDecide,
       thresholds: APPROVAL_THRESHOLDS,
       approvals: visibleRows.map(({ row: r, info }) => ({
         ...r,
+        canDecide: r.status === "pending" && mayDecide(r.approverRole),
         amount: r.amount === null ? null : Number(r.amount),
         requestedByName: nameOf(r.requestedBy),
         approvedByName: nameOf(r.approvedBy),
@@ -83,19 +83,19 @@ export async function POST(req: NextRequest) {
     const { referenceType, referenceId } = await req.json();
     { const denied = await guard(TYPE_AREA[referenceType] || ["admin"], "edit"); if (denied) return denied; }
     if (!isApprovalType(referenceType) || !referenceId) {
-      return NextResponse.json({ error: "Invalid document type" }, { status: 400 });
+      return NextResponse.json({ error: "This document type does not use approvals" }, { status: 400 });
     }
     const info = await documentInfo(prisma, referenceType, referenceId);
     if (!info) return NextResponse.json({ error: "Document not found" }, { status: 404 });
     if (!user.memberships.some((m) => m.companyId === info.companyId && m.isActive)) {
-      return NextResponse.json({ error: "No access" }, { status: 403 });
+      return NextResponse.json({ error: "You do not have access to this company" }, { status: 403 });
     }
     const { state, tiers } = await tierState(prisma, referenceType, referenceId, info.amount);
     if (state === "not_required") {
-      return NextResponse.json({ error: "Dokumen ini tidak memerlukan persetujuan" }, { status: 400 });
+      return NextResponse.json({ error: "This document does not need approval" }, { status: 400 });
     }
     if (state === "pending" || state === "approved") {
-      return NextResponse.json({ error: "Sudah ada pengajuan yang aktif" }, { status: 400 });
+      return NextResponse.json({ error: "There is already an active request" }, { status: 400 });
     }
     // The first tier in "none" state is the next one to request — earlier
     // tiers must already be approved (tierState walks in order and stops

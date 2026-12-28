@@ -1,245 +1,144 @@
 "use client";
 
-import { useSession } from "next-auth/react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { DashboardLayout } from "@/components/dashboard-layout";
-import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/lib/toast";
-import { ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { CalendarClock, FileText, MessageSquareText, ShoppingCart, SlidersHorizontal } from "lucide-react";
+import { DataView, type Column, type Kpi, type RowAction, type StatusSource } from "@/components/data-view";
+import { useCanEdit } from "@/components/permissions";
+import { askText } from "@/lib/dialog";
+import { isPast } from "@/lib/due";
+import { rupiah, rupiahShort, tanggal } from "@/lib/format";
+import { change, useRecords } from "@/lib/records";
+import { Forecast } from "./forecast";
 
-interface Row {
-  kind: "rfq" | "quotation";
+interface Deal {
   id: string;
+  stage: "rfq" | "draft" | "sent" | "won" | "lost";
   number: string;
-  stage: string;
-  companyId: string;
   customerName: string;
   value: number | null;
   probability: number | null;
-  weightedValue: number | null;
   salesPic: string | null;
-  targetCloseDate: string | null;
-  nextFollowUpAt: string | null;
-  href: string;
-  actionHref: string;
-  actionLabel: string;
+  quotationDate: string | null;
+  /** When an unanswered request wants its offer, or until when the offer holds. */
+  dueDate: string | null;
+  closeDate: string | null;
+  followUpAt: string | null;
+  reason: string | null;
 }
 
-interface PipelineData {
-  rows: Row[];
-  summary: { totalValue: number; totalWeightedValue: number; openCount: number };
-  filters: { pics: string[]; companies: { id: string; name: string }[] };
-  recentClosed: { id: string; number: string; status: string; updatedAt: string; winLossReason: string | null; customerName: string; value: number; href: string }[];
+const API = "/api/sales/pipeline";
+const isOpen = (d: Deal) => d.stage === "rfq" || d.stage === "draft" || d.stage === "sent";
+const isPriced = (d: Deal) => d.stage === "draft" || d.stage === "sent";
+const expected = (d: Deal) => (isPriced(d) ? (d.value ?? 0) * ((d.probability ?? 50) / 100) : null);
+const late = (d: Deal) => isPriced(d) && isPast(d.followUpAt);
+
+const stages: StatusSource<Deal> = {
+  of: (d) => d.stage,
+  fixed: true,
+  options: [
+    { key: "rfq", label: "RFQ not quoted", tone: "neutral" },
+    { key: "draft", label: "Quotation in preparation", tone: "warning" },
+    { key: "sent", label: "Waiting for a decision", tone: "info" },
+    { key: "won", label: "Won", tone: "success" },
+    { key: "lost", label: "Lost", tone: "danger" },
+  ],
+};
+
+const columns: Column<Deal>[] = [
+  { key: "customer", label: "Customer", value: (d) => d.customerName, grow: true },
+  { key: "number", label: "Number", value: (d) => d.number },
+  { key: "pic", label: "Sales PIC", value: (d) => d.salesPic },
+  { key: "follow", label: "Follow-up", kind: "date", value: (d) => d.followUpAt, show: (d) => <span className={late(d) ? "font-semibold text-danger" : undefined}>{tanggal(d.followUpAt)}</span> },
+  { key: "close", label: "Expected decision", kind: "date", value: (d) => d.closeDate },
+  { key: "chance", label: "Chance (%)", kind: "number", value: (d) => (isPriced(d) ? d.probability : null) },
+  { key: "value", label: "Value", kind: "money", value: (d) => d.value, sum: true },
+];
+
+const figures = (rows: Deal[]): Kpi[] => {
+  const open = rows.filter(isOpen);
+  const sum = (of: (d: Deal) => number | null) => rupiahShort(open.reduce((total, d) => total + (of(d) ?? 0), 0));
+  return [
+    { label: "Open pipeline", value: String(open.length), hint: "RFQs and quotations not decided yet" },
+    { label: "Open quotation value", value: sum((d) => d.value), hint: "Before PPN" },
+    { label: "Expected to close", value: sum(expected), hint: "Value times the chance of winning" },
+    { label: "Late follow-up", value: String(open.filter(late).length), hint: "The date has passed", filter: "telat" },
+  ];
+};
+
+function Card(d: Deal) {
+  return (
+    <span className="deal">
+      <span className="deal-name">{d.customerName}</span>
+      <span className="text-ink-2">{d.number}</span>
+      {d.value !== null && <span className="deal-money">{rupiah(d.value)}{isPriced(d) && <span className="font-medium text-ink-2">{d.probability ?? 50}%</span>}</span>}
+      {d.stage === "rfq" && <span className="text-ink-2">{d.dueDate ? `Due ${tanggal(d.dueDate)}` : "No deadline"}</span>}
+      {isPriced(d) && <span className="text-ink-2">{d.closeDate ? `Decision expected ${tanggal(d.closeDate)}` : `Valid until ${tanggal(d.dueDate)}`}</span>}
+      {isPriced(d) && (
+        <span className="deal-next" data-late={late(d) ? "" : undefined}>
+          <CalendarClock aria-hidden="true" />
+          {d.followUpAt ? `Follow-up ${tanggal(d.followUpAt)}${late(d) ? ", late" : ""}` : "No follow-up scheduled"}
+        </span>
+      )}
+      {isPriced(d) && d.salesPic && <span className="text-ink-2">PIC {d.salesPic}</span>}
+      {!isOpen(d) && <span className="text-ink-2">Quotation {tanggal(d.quotationDate)}</span>}
+      {d.stage === "lost" && <span className="text-ink-2">{d.reason ? `Reason: ${d.reason}` : "No reason recorded yet"}</span>}
+    </span>
+  );
 }
 
-const rupiah = (v: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(v);
-const tanggal = (v: string | null) => (v ? new Date(v).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "-");
-const CLOSED_LABEL: Record<string, string> = { accepted: "Menang", rejected: "Kalah", expired: "Kedaluwarsa", cancelled: "Dibatalkan" };
+const noteLoss = async (d: Deal) => {
+  const reason = await askText({
+    title: `Why was ${d.number} lost?`,
+    text: d.reason ? `Previous note: ${d.reason}` : undefined,
+    input: { label: "Reason", placeholder: "Competitor was 8% cheaper" },
+    confirm: "Save reason",
+  });
+  if (reason !== null) await change(`${API}/${d.id}`, "PATCH", { winLossReason: reason }, `Reason for ${d.number} saved`);
+};
 
 export default function PipelinePage() {
-  return (
-    <DashboardLayout>
-      <Suspense fallback={<div className="erp-session-loading" role="status">Memuat ruang kerja…</div>}>
-        <PipelineContent />
-      </Suspense>
-    </DashboardLayout>
-  );
-}
+  const mayEdit = useCanEdit(["sales"]);
+  const { data } = useRecords<Deal[]>(API);
+  const [editing, setEditing] = useState<Deal | null>(null);
 
-function PipelineContent() {
-  const { status } = useSession();
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const companyParam = searchParams.get("company") ?? "all";
-  const picParam = searchParams.get("pic") ?? "all";
-
-  const [data, setData] = useState<PipelineData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [probDraft, setProbDraft] = useState("");
-  const [targetDraft, setTargetDraft] = useState("");
-  const [followUpDraft, setFollowUpDraft] = useState("");
-  const [picDraft, setPicDraft] = useState("");
-
-  const setParam = useCallback(
-    (key: string, value: string) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (value === "all") params.delete(key); else params.set(key, value);
-      const q = params.toString();
-      router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
-    },
-    [searchParams, pathname, router]
-  );
-
-  const load = useCallback(() => {
-    const p = new URLSearchParams();
-    if (companyParam !== "all") p.set("companyId", companyParam);
-    if (picParam !== "all") p.set("pic", picParam);
-    setLoading(true);
-    return fetch(`/api/sales/pipeline?${p.toString()}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: PipelineData) => { setData(d); setError(false); })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
-  }, [companyParam, picParam]);
-
-  useEffect(() => {
-    if (status === "unauthenticated") router.replace("/auth/login");
-    if (status === "authenticated") void load();
-  }, [status, router, load]);
-
-  if (status !== "authenticated") return <div className="erp-session-loading" role="status">Memuat ruang kerja…</div>;
-
-  const startEdit = (row: Row) => {
-    setEditing(row.id);
-    setProbDraft(row.probability !== null ? String(row.probability) : "");
-    setTargetDraft(row.targetCloseDate ? row.targetCloseDate.slice(0, 10) : "");
-    setFollowUpDraft(row.nextFollowUpAt ? row.nextFollowUpAt.slice(0, 10) : "");
-    setPicDraft(row.salesPic ?? "");
-  };
-
-  const saveEdit = async (row: Row) => {
-    try {
-      const res = await fetch(`/api/sales/pipeline/${row.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          probability: probDraft === "" ? null : Number(probDraft),
-          targetCloseDate: targetDraft || null,
-          nextFollowUpAt: followUpDraft || null,
-          salesPic: picDraft || null,
-        }),
-      });
-      if (!res.ok) throw new Error();
-      toast.success("Pipeline diperbarui.");
-      setEditing(null);
-      void load();
-    } catch {
-      toast.error("Gagal menyimpan");
-    }
+  const actions = (d: Deal): RowAction[] => {
+    if (!mayEdit) return [];
+    if (d.stage === "rfq") return [{ label: "Create quotation", icon: FileText, href: `/sales/quotations/new?rfqId=${d.id}` }];
+    if (d.stage === "lost") return [{ label: d.reason ? "Edit reason" : "Record reason", icon: MessageSquareText, onSelect: () => void noteLoss(d) }];
+    if (d.stage === "won") return [];
+    return [
+      { label: "Set chance and follow-up", icon: SlidersHorizontal, onSelect: () => setEditing(d) },
+      ...(d.stage === "sent" ? [{ label: "Create Sales Order", icon: ShoppingCart, href: `/sales/orders/new?quotationId=${d.id}` }] : []),
+    ];
   };
 
   return (
-    <div className="overview">
-      <div className="overview-heading">
-        <div>
-          <p className="overview-eyebrow">Penjualan</p>
-          <h1>Pipeline penjualan<span>.</span></h1>
-          <p>Peluang yang masih terbuka — belum menang, belum kalah. Sudah jadi sales order tidak lagi dihitung di sini.</p>
-        </div>
-      </div>
-
-      <div className="overview-filters">
-        {data && data.filters.companies.length > 1 && (
-          <>
-            <span className="overview-filter-label">Perusahaan</span>
-            <select className="erp-select" value={companyParam} onChange={(e) => setParam("company", e.target.value)}>
-              <option value="all">Semua perusahaan</option>
-              {data.filters.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </>
-        )}
-        {!!data?.filters.pics.length && (
-          <>
-            <span className="overview-filter-label">PIC sales</span>
-            <select className="erp-select" value={picParam} onChange={(e) => setParam("pic", e.target.value)}>
-              <option value="all">Semua PIC</option>
-              {data.filters.pics.map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
-          </>
-        )}
-      </div>
-
-      {error && <div className="overview-error" role="alert"><div><strong>Data belum tersedia.</strong><p>Coba muat ulang halaman.</p></div></div>}
-
-      <section className="overview-metrics" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }} aria-busy={loading}>
-        <div className="overview-metric"><span>Peluang terbuka</span><strong>{loading ? <Skeleton className="h-7 w-10 inline-block" /> : data?.summary.openCount ?? 0}</strong><small>RFQ + penawaran belum diputuskan</small></div>
-        <div className="overview-metric"><span>Nilai total pipeline</span><strong>{loading ? <Skeleton className="h-7 w-24 inline-block" /> : rupiah(data?.summary.totalValue ?? 0)}</strong><small>Belum tertimbang probabilitas</small></div>
-        <div className="overview-metric"><span>Nilai tertimbang</span><strong>{loading ? <Skeleton className="h-7 w-24 inline-block" /> : rupiah(data?.summary.totalWeightedValue ?? 0)}</strong><small>Nilai × probabilitas — perkiraan realistis</small></div>
-      </section>
-
-      <section className="overview-documents">
-        <div className="overview-section-heading"><div><h2>Peluang terbuka</h2><p>Diurutkan dari target closing terdekat.</p></div></div>
-        {loading ? (
-          <div className="py-2"><Skeleton className="h-10 w-full mb-2" /><Skeleton className="h-10 w-full mb-2" /></div>
-        ) : !data || data.rows.length === 0 ? (
-          <p className="followup-empty">Tidak ada peluang terbuka saat ini.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b" style={{ borderColor: "#E4E7EC" }}>
-                  <th className="text-left font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>No.</th>
-                  <th className="text-left font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>Customer</th>
-                  <th className="text-left font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>Tahap</th>
-                  <th className="text-right font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>Nilai</th>
-                  <th className="text-right font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>Probabilitas</th>
-                  <th className="text-left font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>PIC</th>
-                  <th className="text-left font-medium py-2 pr-3" style={{ color: "#667085", fontSize: 12 }}>Target closing</th>
-                  <th className="text-right font-medium py-2" style={{ color: "#667085", fontSize: 12 }}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.rows.map((row) => (
-                  <tr key={row.id} className="border-b last:border-0" style={{ borderColor: "#F1F1ED" }}>
-                    <td className="py-2.5 pr-3 font-mono" style={{ fontSize: 12.5 }}><Link href={row.href} className="erp-text-link">{row.number}</Link></td>
-                    <td className="py-2.5 pr-3">{row.customerName}</td>
-                    <td className="py-2.5 pr-3">{row.stage}</td>
-                    <td className="py-2.5 pr-3 text-right">{row.value !== null ? rupiah(row.value) : <span className="text-[var(--neutral-400)]">-</span>}</td>
-                    <td className="py-2.5 pr-3 text-right">
-                      {row.kind === "rfq" ? <span className="text-[var(--neutral-400)]">-</span> : editing === row.id ? (
-                        <input type="number" min={0} max={100} className="erp-select" style={{ width: 70 }} value={probDraft} onChange={(e) => setProbDraft(e.target.value)} />
-                      ) : `${row.probability ?? 0}%`}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {row.kind === "rfq" ? (row.salesPic || "-") : editing === row.id ? (
-                        <input className="erp-select" style={{ width: 120 }} value={picDraft} onChange={(e) => setPicDraft(e.target.value)} placeholder="PIC" />
-                      ) : (row.salesPic || <span className="text-[var(--neutral-400)]">Belum ditugaskan</span>)}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {row.kind === "rfq" ? tanggal(row.targetCloseDate) : editing === row.id ? (
-                        <input type="date" className="erp-select" value={targetDraft} onChange={(e) => setTargetDraft(e.target.value)} />
-                      ) : tanggal(row.targetCloseDate)}
-                    </td>
-                    <td className="py-2.5 text-right whitespace-nowrap">
-                      {row.kind === "quotation" && (editing === row.id ? (
-                        <>
-                          <button className="erp-text-link" style={{ minHeight: "auto" }} onClick={() => saveEdit(row)}>Simpan</button>{" "}
-                          <button className="erp-text-link" style={{ minHeight: "auto" }} onClick={() => setEditing(null)}>Batal</button>
-                        </>
-                      ) : (
-                        <button className="erp-text-link" style={{ minHeight: "auto" }} onClick={() => startEdit(row)}>Edit</button>
-                      ))}{" "}
-                      <Link href={row.actionHref} className="erp-text-link" style={{ minHeight: "auto" }}>{row.actionLabel} <ExternalLink size={12} /></Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {!!data?.recentClosed.length && (
-        <section className="overview-documents mt-6">
-          <div className="overview-section-heading"><div><h2>Menang/kalah 90 hari terakhir</h2><p>Konteks saja — tidak dihitung ke total pipeline di atas.</p></div></div>
-          <div className="space-y-1.5">
-            {data.recentClosed.map((q) => (
-              <div key={q.id} className="flex items-center justify-between text-sm border-b py-1.5 last:border-0" style={{ borderColor: "#F1F1ED" }}>
-                <Link href={q.href} className="erp-text-link">{q.number}</Link>
-                <span>{q.customerName}</span>
-                <span style={{ color: q.status === "accepted" ? "var(--status-success-fg)" : "var(--status-danger-fg)" }}>{CLOSED_LABEL[q.status] ?? q.status}</span>
-                <span>{rupiah(q.value)}</span>
-                <span className="text-[var(--neutral-500)]">{q.winLossReason || "-"}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
+    <>
+      <DataView<Deal>
+        title="Pipeline"
+        noun="opportunities"
+        url={API}
+        columns={columns}
+        href={(d) => (d.stage === "rfq" ? `/sales/rfq/${d.id}` : `/sales/quotations/${d.id}`)}
+        search={(d) => [d.customerName, d.number, d.salesPic]}
+        searchHint="Search customer, number, or PIC"
+        status={stages}
+        filters={[{ label: "Follow-up", options: [
+          { key: "telat", label: "Late", test: late },
+          { key: "tanpa-jadwal", label: "Not scheduled", test: (d) => isPriced(d) && !d.followUpAt },
+        ] }]}
+        groups={[
+          { key: "pelanggan", label: "Customer", of: (d) => d.customerName },
+          { key: "pic", label: "Sales PIC", of: (d) => d.salesPic ?? "" },
+        ]}
+        board="first"
+        card={Card}
+        kpis={figures}
+        create={{ label: "New quotation", href: "/sales/quotations/new", area: ["sales"] }}
+        actions={actions}
+        empty="Customer RFQs and undecided quotations appear here, along with quotations won or lost in the last 90 days."
+      />
+      {editing && <Forecast of={editing} people={[...new Set((data ?? []).map((d) => d.salesPic).filter((p): p is string => !!p))]} onClose={() => setEditing(null)} />}
+    </>
   );
 }

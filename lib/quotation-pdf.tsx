@@ -1,6 +1,7 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
-import { terbilangRupiah } from "./terbilang";
+import { rupiahInWords } from "./amount-in-words";
 import { companyDetailLines } from "./company-pdf";
+import { counted } from "@/lib/format";
 
 /**
  * MDA quotation layout (see Panduan-Claude-Quotation-MDA.md). Same manual
@@ -87,7 +88,7 @@ function formatIDR(n: number): string {
 }
 
 function formatDateLong(d: string): string {
-  return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+  return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 function estimateLines(text: string, colWidthPt: number, fontSize: number): number {
@@ -209,12 +210,12 @@ function TableHead({ fab }: { fab: boolean }) {
   return (
     <View style={styles.tableHead}>
       <Text style={[styles.th, styles.colNo]}>NO</Text>
-      <Text style={[styles.th, styles.colPartOrItem]}>{fab ? "BARANG/JASA" : "PART NUMBER"}</Text>
-      <Text style={[styles.th, styles.colDescOrSpec]}>{fab ? "SPESIFIKASI" : "URAIAN"}</Text>
+      <Text style={[styles.th, styles.colPartOrItem]}>{fab ? "GOODS/SERVICES" : "PART NUMBER"}</Text>
+      <Text style={[styles.th, styles.colDescOrSpec]}>{fab ? "SPECIFICATION" : "DESCRIPTION"}</Text>
       <Text style={[styles.th, styles.colQty]}>QTY</Text>
-      <Text style={[styles.th, styles.colUnit]}>SAT.</Text>
-      <Text style={[styles.th, styles.colPrice]}>HARGA (RP)</Text>
-      <Text style={[styles.th, styles.colAmount]}>JUMLAH (RP)</Text>
+      <Text style={[styles.th, styles.colUnit]}>UNIT</Text>
+      <Text style={[styles.th, styles.colPrice]}>PRICE (RP)</Text>
+      <Text style={[styles.th, styles.colAmount]}>AMOUNT (RP)</Text>
     </View>
   );
 }
@@ -246,16 +247,16 @@ function MetaBlock({ data }: { data: QuotationPdfData }) {
   return (
     <View style={styles.metaBlock}>
       <View style={styles.customerCol}>
-        <Text style={styles.label}>DITAWARKAN KEPADA</Text>
+        <Text style={styles.label}>QUOTED TO</Text>
         <Text style={styles.customerName}>{data.customer.name}</Text>
         {data.pic ? <Text style={styles.customerLine}>PIC: {data.pic}</Text> : null}
         {data.customer.address ? <Text style={styles.customerLine}>{data.customer.address}</Text> : null}
         {data.customer.city ? <Text style={styles.customerLine}>{data.customer.city}</Text> : null}
       </View>
       <View style={styles.metaCol}>
-        <Text>Tanggal: <Text style={{ fontWeight: 700 }}>{formatDateLong(data.quotationDate)}</Text></Text>
-        <Text>Pembayaran: <Text style={{ fontWeight: 700 }}>{data.paymentTerms || "-"}</Text></Text>
-        <Text>Masa berlaku: <Text style={{ fontWeight: 700 }}>{data.validityDays} hari</Text></Text>
+        <Text>Date: <Text style={{ fontWeight: 700 }}>{formatDateLong(data.quotationDate)}</Text></Text>
+        <Text>Payment: <Text style={{ fontWeight: 700 }}>{data.paymentTerms || "-"}</Text></Text>
+        <Text>Validity: <Text style={{ fontWeight: 700 }}>{counted(data.validityDays, "day")}</Text></Text>
       </View>
     </View>
   );
@@ -273,7 +274,7 @@ function ClosingBlock({ data }: { data: QuotationPdfData }) {
         <View style={styles.notesCol}>
           {data.notes ? (
             <>
-              <Text style={styles.label}>SYARAT & CATATAN PENAWARAN</Text>
+              <Text style={styles.label}>QUOTATION TERMS & NOTES</Text>
               <Text>{data.notes}</Text>
             </>
           ) : null}
@@ -294,33 +295,33 @@ function ClosingBlock({ data }: { data: QuotationPdfData }) {
             </View>
           )}
           <View style={styles.totalBox}>
-            <Text style={styles.totalLabel}>TOTAL PENAWARAN</Text>
+            <Text style={styles.totalLabel}>QUOTATION TOTAL</Text>
             <Text style={styles.totalValue}>{formatIDR(total)}</Text>
           </View>
         </View>
       </View>
 
       <Text style={styles.terbilang}>
-        <Text style={{ fontWeight: 700 }}>Terbilang: </Text>
-        {terbilangRupiah(total)}
+        <Text style={{ fontWeight: 700 }}>In words: </Text>
+        {rupiahInWords(total)}
       </Text>
       <Text style={styles.thanks}>
-        Terima kasih atas perhatian dan kerja samanya. Kami menantikan kesempatan bekerja sama dengan perusahaan Anda.
+        Thank you for your attention and cooperation. We look forward to working with your company.
       </Text>
 
       <View style={styles.signRow}>
         <View style={styles.signCol}>
-          <Text style={styles.label}>DISETUJUI OLEH</Text>
+          <Text style={styles.label}>APPROVED BY</Text>
           <View style={styles.signSpace} />
           <View style={styles.recipientBlock}>
-            <Text style={styles.recipientCaption}>Nama</Text>
+            <Text style={styles.recipientCaption}>Name</Text>
             <View style={styles.recipientLine} />
-            <Text style={styles.recipientCaption}>Jabatan</Text>
-            <Text style={{ marginTop: 8, fontSize: 9 }}>Tanggal:</Text>
+            <Text style={styles.recipientCaption}>Position</Text>
+            <Text style={{ marginTop: 8, fontSize: 9 }}>Date:</Text>
           </View>
         </View>
         <View style={styles.signCol}>
-          <Text style={styles.label}>DIAJUKAN OLEH</Text>
+          <Text style={styles.label}>SUBMITTED BY</Text>
           <View style={styles.signSpace} />
           {data.company.signatoryName ? (
             <Text style={styles.proposerLine}>
@@ -339,7 +340,7 @@ function Footer({ number, pageNumber, totalPages }: { number: string; pageNumber
   return (
     <View style={styles.footer} fixed>
       <Text>{number}</Text>
-      <Text>Halaman {pageNumber}/{totalPages}</Text>
+      <Text>Page {pageNumber}/{totalPages}</Text>
     </View>
   );
 }

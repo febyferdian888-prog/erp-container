@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { linkProjectOrder } from "@/lib/project-order";
 import { guard } from "@/lib/rbac";
 
 export async function GET(
@@ -29,7 +30,7 @@ export async function GET(
     });
 
     if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+      return NextResponse.json({ error: "Project not found. It may have been deleted." }, { status: 404 });
     }
 
     return NextResponse.json(project);
@@ -65,11 +66,24 @@ export async function PUT(
       responsible,
       notes,
       stages,
+      soId,
     } = body;
 
     if (stages) {
-      await prisma.projectStage.deleteMany({ where: { projectId: id } });
+      // Stages keep their id: inspections point at them.
+      const old = await prisma.projectStage.findMany({ where: { projectId: id }, select: { id: true } });
+      const own = new Set(old.map((s) => s.id));
+      const kept = stages.map((s: any) => s.id).filter((sid: string) => own.has(sid));
+      await prisma.$transaction([
+        prisma.projectStage.deleteMany({ where: { projectId: id, id: { notIn: kept } } }),
+        prisma.projectStage.updateMany({ where: { projectId: id }, data: { stageNumber: { increment: 1000 } } }),
+        ...stages.map((s: any, index: number) => {
+          const data = { stageNumber: index + 1, stageName: s.stageName, description: s.description, progressWeight: s.progressWeight ?? 100, status: s.status || "pending" };
+          return own.has(s.id) ? prisma.projectStage.update({ where: { id: s.id }, data }) : prisma.projectStage.create({ data: { ...data, projectId: id } });
+        }),
+      ]);
     }
+    if (soId !== undefined) await linkProjectOrder(prisma, id, soId || null);
 
     const project = await prisma.project.update({
       where: { id },
@@ -85,19 +99,6 @@ export async function PUT(
         status,
         responsible,
         notes,
-        ...(stages?.length
-          ? {
-              stages: {
-                create: stages.map((s: any, index: number) => ({
-                  stageNumber: index + 1,
-                  stageName: s.stageName,
-                  description: s.description,
-                  progressWeight: s.progressWeight || 100,
-                  status: s.status || "pending",
-                })),
-              },
-            }
-          : {}),
       },
       include: { customer: true, stages: { orderBy: { stageNumber: "asc" } } },
     });

@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { daysPast, isPast } from "@/lib/due";
+import { percentOf } from "@/lib/format";
 import { guard } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
 
@@ -50,11 +52,11 @@ export async function GET() {
         customerName: q.customer.name,
         quotationDate: q.quotationDate,
         expiryDate: q.expiryDate,
-        expired: q.expiryDate < now,
-        ageDays: Math.floor((now.getTime() - q.quotationDate.getTime()) / 86400000),
+        expired: isPast(q.expiryDate, now),
+        ageDays: daysPast(q.quotationDate, now),
         salesPic: q.salesPic,
         nextFollowUpAt: q.nextFollowUpAt,
-        followUpOverdue: !!q.nextFollowUpAt && q.nextFollowUpAt < now,
+        followUpOverdue: isPast(q.nextFollowUpAt, now),
         value: r2(sub + (sub * Number(q.ppnPercent)) / 100 - (sub * Number(q.pphPercent)) / 100),
         items: q.items.map((i) => ({ description: i.description, quantity: Number(i.quantity), unit: i.unit })),
       };
@@ -95,7 +97,7 @@ export async function GET() {
         customerPoNumber: o.poNumber,
         customerName: o.customer.name,
         deliveryDate: o.deliveryDate,
-        late: !!o.deliveryDate && o.deliveryDate < now,
+        late: isPast(o.deliveryDate, now),
         stage: progress[o.id]?.label ?? "-",
         hasDelivery: o.deliveries.length > 0,
         debtAt: o.deliveryDebtAt,
@@ -116,7 +118,7 @@ export async function GET() {
           customerPoNumber: o.poNumber,
           customerName: o.customer.name,
           value: r2(o.items.reduce((s, i) => s + Number(i.subtotal), 0)),
-          deliveredShare: ordered > 0 ? Math.min(Math.round((delivered / ordered) * 100), 100) : 0,
+          deliveredShare: percentOf(delivered, ordered),
           stage: progress[o.id]?.label ?? "-",
           poDate: o.poDate,
           items: o.items.map((i) => ({ description: i.description, quantity: Number(i.quantity), unit: i.unit })),

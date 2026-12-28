@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { recalcInvoiceStatus, recalcSalesOrderStatus } from "@/lib/workflow";
 import { guard } from "@/lib/rbac";
 import { parseTaxInvoiceNumber } from "@/lib/tax-invoice";
+import { itemsMissing } from "@/lib/items-sent";
 
 export async function GET(
   req: NextRequest,
@@ -57,6 +58,7 @@ export async function PUT(
     }
 
     const body = await req.json();
+    { const refused = itemsMissing(body); if (refused) return refused; }
     const { items, invoiceDate, dueDate, ppnPercent, pphAmount, pphProofNumber, pphProofDate, taxInvoiceNumber, taxInvoiceDate, ...rest } = body;
 
     const lineItems = (items || []).map((item: any) => ({
@@ -76,7 +78,7 @@ export async function PUT(
     const newPph = pphAmount === undefined ? Number(invoice.pphAmount) : Math.min(Math.max(Number(pphAmount) || 0, 0), grandTotal);
     const pphDelta = newPph - Number(invoice.pphAmount);
 
-    // Faktur pajak: nomor is 16 digits and unique per company. An invoice with PPN cannot be
+    // Faktur pajak: the nomor is unique per company. An invoice with PPN cannot be
     // validated (draft -> sent) before it carries one.
     let fpData: Record<string, unknown> = {};
     if (taxInvoiceNumber !== undefined) {
@@ -87,9 +89,9 @@ export async function PUT(
         const fp = parseTaxInvoiceNumber(raw);
         if (!fp.ok) return NextResponse.json({ error: fp.error }, { status: 400 });
         const clash = await prisma.invoice.findFirst({ where: { companyId: invoice.companyId, taxInvoiceNumber: fp.value, id: { not: id }, deletedAt: null }, select: { invoiceNumber: true } });
-        if (clash) return NextResponse.json({ error: "Nomor faktur pajak ini sudah dipakai invoice " + clash.invoiceNumber }, { status: 400 });
+        if (clash) return NextResponse.json({ error: "This tax invoice number is already used by invoice " + clash.invoiceNumber }, { status: 400 });
         const fpDate = taxInvoiceDate ? new Date(taxInvoiceDate) : null;
-        if (fpDate && Number.isNaN(fpDate.getTime())) return NextResponse.json({ error: "Tanggal faktur pajak tidak valid" }, { status: 400 });
+        if (fpDate && Number.isNaN(fpDate.getTime())) return NextResponse.json({ error: "Invalid tax invoice date" }, { status: 400 });
         const changed = fp.value !== invoice.taxInvoiceNumber;
         fpData = {
           taxInvoiceNumber: fp.value,
@@ -100,10 +102,8 @@ export async function PUT(
     }
     const nextFp = "taxInvoiceNumber" in fpData ? (fpData.taxInvoiceNumber as string | null) : invoice.taxInvoiceNumber;
     if (rest.status === "sent" && invoice.status === "draft" && ppn > 0 && !nextFp) {
-      return NextResponse.json({ error: "Isi nomor faktur pajak dulu sebelum invoice divalidasi (status sent)" }, { status: 400 });
+      return NextResponse.json({ error: "Enter the tax invoice number before marking the invoice as sent." }, { status: 400 });
     }
-
-    await prisma.invoiceItem.deleteMany({ where: { invoiceId: id } });
 
     const updated = await prisma.invoice.update({
       where: { id },
@@ -121,7 +121,7 @@ export async function PUT(
         ...(pphDelta !== 0 ? { paidAmount: { increment: pphDelta } } : {}),
         ...(pphProofNumber !== undefined ? { pphProofNumber: pphProofNumber || null } : {}),
         ...(pphProofDate !== undefined ? { pphProofDate: pphProofDate ? new Date(pphProofDate) : null } : {}),
-        items: { create: lineItems },
+        items: { deleteMany: {}, create: lineItems },
       },
       include: { customer: true, items: true },
     });

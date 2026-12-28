@@ -1,11 +1,36 @@
-/** Formats a running sequence into a document number like "INV-2026-0007". */
-export function formatDocumentNumber(prefix: string, year: number, sequence: number): string {
-  return `${prefix}-${year}-${String(sequence).padStart(4, "0")}`;
-}
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { thisYear } from "@/lib/due";
 
-export function currentYearRange(): { year: number; start: Date; end: Date } {
-  const year = new Date().getFullYear();
-  return { year, start: new Date(year, 0, 1), end: new Date(year + 1, 0, 1) };
+type Db = PrismaClient | Prisma.TransactionClient;
+type Highest = (db: Db, companyId: string, startsWith: string) => Promise<string | undefined>;
+
+// Numbers are zero-padded, so the last one in text order is also the highest.
+const HIGHEST = {
+  SO: async (db, companyId, startsWith) => (await db.salesOrder.findFirst({ where: { companyId, soNumber: { startsWith } }, orderBy: { soNumber: "desc" }, select: { soNumber: true } }))?.soNumber,
+  PO: async (db, companyId, startsWith) => (await db.purchaseOrder.findFirst({ where: { companyId, poNumber: { startsWith } }, orderBy: { poNumber: "desc" }, select: { poNumber: true } }))?.poNumber,
+  PR: async (db, companyId, startsWith) => (await db.purchaseRequest.findFirst({ where: { companyId, requestNumber: { startsWith } }, orderBy: { requestNumber: "desc" }, select: { requestNumber: true } }))?.requestNumber,
+  PH: async (db, companyId, startsWith) => (await db.priceInquiry.findFirst({ where: { companyId, number: { startsWith } }, orderBy: { number: "desc" }, select: { number: true } }))?.number,
+  GR: async (db, companyId, startsWith) => (await db.goodsReceipt.findFirst({ where: { companyId, receiptNumber: { startsWith } }, orderBy: { receiptNumber: "desc" }, select: { receiptNumber: true } }))?.receiptNumber,
+  CLM: async (db, companyId, startsWith) => (await db.supplierClaim.findFirst({ where: { companyId, claimNumber: { startsWith } }, orderBy: { claimNumber: "desc" }, select: { claimNumber: true } }))?.claimNumber,
+  BILL: async (db, companyId, startsWith) => (await db.bill.findFirst({ where: { companyId, billNumber: { startsWith } }, orderBy: { billNumber: "desc" }, select: { billNumber: true } }))?.billNumber,
+  KW: async (db, companyId, startsWith) => (await db.payment.findFirst({ where: { companyId, paymentNumber: { startsWith } }, orderBy: { paymentNumber: "desc" }, select: { paymentNumber: true } }))?.paymentNumber,
+  BP: async (db, companyId, startsWith) => (await db.payment.findFirst({ where: { companyId, paymentNumber: { startsWith } }, orderBy: { paymentNumber: "desc" }, select: { paymentNumber: true } }))?.paymentNumber,
+  JE: async (db, companyId, startsWith) => (await db.journalEntry.findFirst({ where: { companyId, entryNumber: { startsWith } }, orderBy: { entryNumber: "desc" }, select: { entryNumber: true } }))?.entryNumber,
+  RFQ: async (db, companyId, startsWith) => (await db.rFQ.findFirst({ where: { companyId, number: { startsWith } }, orderBy: { number: "desc" }, select: { number: true } }))?.number,
+  PRJ: async (db, companyId, startsWith) => (await db.project.findFirst({ where: { companyId, projectNumber: { startsWith } }, orderBy: { projectNumber: "desc" }, select: { projectNumber: true } }))?.projectNumber,
+  SPK: async (db, companyId, startsWith) => (await db.workOrder.findFirst({ where: { companyId, orderNumber: { startsWith } }, orderBy: { orderNumber: "desc" }, select: { orderNumber: true } }))?.orderNumber,
+  EMP: async (db, companyId, startsWith) => (await db.employee.findFirst({ where: { companyId, employeeNumber: { startsWith } }, orderBy: { employeeNumber: "desc" }, select: { employeeNumber: true } }))?.employeeNumber,
+  REIMB: async (db, companyId, startsWith) => (await db.reimbursement.findFirst({ where: { employee: { companyId }, reimbursementNumber: { startsWith } }, orderBy: { reimbursementNumber: "desc" }, select: { reimbursementNumber: true } }))?.reimbursementNumber,
+} satisfies Record<string, Highest>;
+
+/**
+ * "KW-2026-0040": one above the highest number in use that year, so deleting a document never makes a number come back.
+ * `after` keeps a series going past documents that carry the company's paper numbers.
+ */
+export async function nextNumber(db: Db, kind: keyof typeof HIGHEST, companyId: string, { year = thisYear(), after = 0 } = {}) {
+  const series = `${kind}-${year}-`;
+  const used = parseInt((await HIGHEST[kind](db, companyId, series))?.slice(series.length) ?? "", 10) || 0;
+  return series + String(Math.max(used, after) + 1).padStart(4, "0");
 }
 
 // PT MDA's own numbering, used on paper long before this app existed — kept so

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { namesOf } from "@/lib/people";
 import { guard } from "@/lib/rbac";
 import { recalcBillStatus } from "@/lib/workflow";
 
@@ -29,10 +30,11 @@ export async function GET(
     });
 
     if (!bill) {
-      return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+      return NextResponse.json({ error: "Bill not found. It may have been deleted." }, { status: 404 });
     }
 
-    return NextResponse.json(bill);
+    const nameOf = await namesOf([bill.matchOverrideBy]);
+    return NextResponse.json({ ...bill, matchOverrideBy: nameOf(bill.matchOverrideBy) });
   } catch (error) {
     console.error("GET /api/bills/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -69,13 +71,13 @@ export async function PUT(
       items,
     } = body;
 
-    const current = await prisma.bill.findUnique({ where: { id } });
+    const current = await prisma.bill.findUnique({ where: { id }, include: { items: { select: { id: true, poItemId: true } } } });
     if (!current) return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+    const poLine = new Map(current.items.map((line) => [line.id, line.poItemId]));
     let totalsUpdate = {};
     let newGrand = Number(current.grandTotal);
     let newBase = Number(current.totalAmount);
     if (items) {
-      await prisma.billItem.deleteMany({ where: { billId: id } });
       const totalAmount = items.reduce(
         (sum: number, item: any) => sum + Number(item.quantity) * Number(item.unitPrice),
         0
@@ -111,7 +113,10 @@ export async function PUT(
         ...(items
           ? {
               items: {
+                deleteMany: {},
                 create: items.map((item: any, index: number) => ({
+                  // The 3-way match depends on this link to the PO line, so editing a bill must not drop it.
+                  ...(poLine.has(item.id) ? { id: item.id, poItemId: poLine.get(item.id) } : {}),
                   lineNumber: index + 1,
                   partNumber: item.partNumber || null,
                   soId: item.soId || null,

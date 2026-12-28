@@ -16,7 +16,7 @@ export async function GET(
     }
 
     const { id } = await params;
-    const warehouse = await prisma.warehouse.findUnique({ where: { id } });
+    const warehouse = await prisma.warehouse.findUnique({ where: { id }, include: { stocks: { where: { quantity: { gt: 0 } }, select: { id: true } } } });
     if (!warehouse) {
       return NextResponse.json({ error: "Warehouse not found" }, { status: 404 });
     }

@@ -1,110 +1,67 @@
+"use client";
+
 import Link from "next/link";
-import { DashboardLayout } from "@/components/dashboard-layout";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ScmBoard } from "@/components/scm-board";
-import { ClipboardList, Truck, Users, Package, PackageCheck, Receipt, Landmark, Warehouse, Boxes, ChevronRight } from "lucide-react";
+import { useCanEdit } from "@/components/permissions";
+import { Button } from "@/components/ui/button";
+import { Tabs } from "@/components/ui/tabs";
+import { useWorkTab, WorkPage } from "@/components/work";
+import { isPast } from "@/lib/due";
+import { useRecords } from "@/lib/records";
+import { Arrivals, type Arrival } from "./arrivals";
+import { Billing, type Unbilled } from "./billing";
+import { Needs, type Bought, type Need } from "./needs";
+import { NextSteps, type OpenOrder } from "./next-steps";
+import { counted } from "@/lib/format";
 
-const sections = [
-  {
-    href: "/supply-chain/purchase-requests",
-    icon: ClipboardList,
-    title: "Purchase Requests",
-    description: "Internal requests before a PO is issued to a vendor",
-  },
-  {
-    href: "/supply-chain/price-inquiries",
-    icon: ClipboardList,
-    title: "Perbandingan harga vendor",
-    description: "Compare quotes from several vendors and turn the winners into POs",
-  },
-  {
-    href: "/supply-chain/purchase-orders",
-    icon: Truck,
-    title: "Purchase Orders",
-    description: "Orders issued to vendors for goods and materials",
-  },
-  {
-    href: "/supply-chain/goods-receipts",
-    icon: PackageCheck,
-    title: "Goods Receipts",
-    description: "Confirm goods received from vendors against a PO",
-  },
-  {
-    href: "/supply-chain/bills",
-    icon: Receipt,
-    title: "Vendor Bills",
-    description: "Payables from vendors, with optional link to a PO",
-  },
-  {
-    href: "/supply-chain/import",
-    icon: Receipt,
-    title: "Impor rekap pembelian",
-    description: "Upload an Excel purchase recap and match it to sales orders",
-  },
-  {
-    href: "/supply-chain/vendor-payments",
-    icon: Landmark,
-    title: "Vendor Payments",
-    description: "Money paid out to vendors, with optional link to a Bill",
-  },
-  {
-    href: "/supply-chain/warehouses",
-    icon: Warehouse,
-    title: "Warehouses",
-    description: "Physical locations that hold sparepart and material stock",
-  },
-  {
-    href: "/supply-chain/stock",
-    icon: Boxes,
-    title: "Stock Levels",
-    description: "Current quantity on hand per warehouse",
-  },
-  {
-    href: "/supply-chain/suppliers",
-    icon: Users,
-    title: "Vendors",
-    description: "Manage vendor records and contacts",
-  },
-  {
-    href: "/operational/products",
-    icon: Package,
-    title: "Sparepart Master Data",
-    description: "Manage sparepart and material master data",
-  },
-];
+interface Summary {
+  invoicing: Unbilled[];
+  invoicingItems: number;
+  goods: Arrival[];
+  goodsItems: number;
+}
 
-export default function SupplyChainPage() {
+const TABS = ["order", "action", "goods", "billing"] as const;
+
+export default function PurchasingDesk() {
+  const needs = useRecords<Need[]>("/api/sales-orders/outstanding-items");
+  const bought = useRecords<Bought[]>("/api/sales-orders/procurement-queue");
+  const open = useRecords<OpenOrder[]>("/api/purchase-orders/queue");
+  const summary = useRecords<Summary>("/api/purchase-orders/scm-summary");
+  const mayEdit = useCanEdit(["purchasing"]);
+
+  const orders = needs.data && new Set(needs.data.map((l) => l.soId)).size;
+  const mine = open.data?.filter((o) => o.owner === "scm").length;
+  const late = summary.data?.goods.filter((g) => isPast(g.deliveryDate)).length ?? 0;
+  const { data: sum, error, reload } = summary;
+  const [tab, setTab] = useWorkTab(TABS, [orders, open.data?.length, sum?.goods.length, sum?.invoicing.length]);
+
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900">Supply Chain</h1>
-          <p className="text-slate-600 mt-1">Choose a section to manage</p>
-        </div>
-
-        <ScmBoard />
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {sections.map((section) => (
-            <Link key={section.href} href={section.href} className="block">
-              <Card className="h-full hover:border-slate-400 transition-colors">
-                <CardHeader>
-                  <CardTitle className="text-base flex items-center justify-between">
-                    <span className="flex items-center gap-2">
-                      <section.icon size={20} className="text-slate-500" />
-                      {section.title}
-                    </span>
-                    <ChevronRight size={18} className="text-slate-400" />
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-slate-500">{section.description}</p>
-                </CardContent>
-              </Card>
-            </Link>
-          ))}
-        </div>
-      </div>
-    </DashboardLayout>
+    <WorkPage
+      title="Procurement workspace"
+      tools={mayEdit && (
+        <>
+          <Button asChild variant="outline"><Link href="/supply-chain/purchase-requests/new">New Purchase Request</Link></Button>
+          <Button asChild><Link href="/supply-chain/purchase-orders/new">New Purchase Order</Link></Button>
+        </>
+      )}
+    >
+      <Tabs
+        cards
+        label="Procurement tasks"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "order", label: "Sales Orders still to buy", count: orders, sub: needs.data && `${counted(needs.data.length, "item")}` },
+          { key: "action", label: "Open Purchase Orders", count: open.data?.length, sub: open.data && (mine ? `${mine} waiting for you` : "All waiting for others") },
+          { key: "goods", label: "Awaiting goods", count: sum?.goods.length, sub: sum && <>{counted(sum.goodsItems, "item")}{late > 0 && <span className="count-late">{late} past the delivery date</span>}</> },
+          { key: "billing", label: "No vendor bill yet", count: sum?.invoicing.length, sub: sum && `${counted(sum.invoicingItems, "item")}` },
+        ]}
+      >
+        {tab === "order" && <Needs of={needs} bought={bought.data ?? []} mayEdit={mayEdit} />}
+        {tab === "action" && <NextSteps of={open} mayEdit={mayEdit} />}
+        {tab === "goods" && <Arrivals of={{ data: sum?.goods, error, reload }} mayEdit={mayEdit} />}
+        {tab === "billing" && <Billing of={{ data: sum?.invoicing, error, reload }} mayEdit={mayEdit} />}
+      </Tabs>
+    </WorkPage>
   );
 }

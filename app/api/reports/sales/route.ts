@@ -4,8 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { guard, getAccess } from "@/lib/rbac";
 import { can } from "@/lib/rbac-shared";
-
-const DAY = 86400000;
+import { agingBucket, computeInvoiceMoney, type AgingBucket } from "@/lib/invoice-money";
+import { loadSoProgress } from "@/lib/so-progress";
 
 export async function GET() {
   try {
@@ -46,7 +46,7 @@ export async function GET() {
         where: { ...live, status: { not: "cancelled" } },
         select: {
           id: true, invoiceNumber: true, invoiceDate: true, dueDate: true, status: true,
-          grandTotal: true, totalAmount: true, taxAmount: true, paidAmount: true, soId: true,
+          grandTotal: true, totalAmount: true, taxAmount: true, paidAmount: true, pphAmount: true, soId: true,
           items: { orderBy: { lineNumber: "asc" }, select: { lineNumber: true, partNumber: true, description: true, quantity: true, unit: true, unitPrice: true, subtotal: true } },
           customer: { select: { id: true, name: true } },
         },
@@ -65,7 +65,7 @@ export async function GET() {
         where: { ...live, status: { not: "cancelled" } },
         select: {
           id: true, billNumber: true, vendorInvoiceNumber: true, billDate: true, dueDate: true, status: true,
-          totalAmount: true, grandTotal: true, paidAmount: true, poId: true, soId: true,
+          totalAmount: true, grandTotal: true, paidAmount: true, pphAmount: true, poId: true, soId: true,
           supplier: { select: { id: true, name: true } },
           items: { orderBy: { lineNumber: "asc" }, select: { lineNumber: true, soId: true, description: true, quantity: true, unit: true, unitPrice: true, subtotal: true } },
         },
@@ -73,19 +73,25 @@ export async function GET() {
     ]);
 
     const sum = (xs: { subtotal: unknown }[]) => xs.reduce((s, i) => s + Number(i.subtotal), 0);
-    const activeSo = salesOrders.filter((s) => s.status !== "cancelled" && s.status !== "draft");
+    // A new order keeps the stored status "draft" until someone moves it, so only cancelled ones are left out.
+    const activeSo = salesOrders.filter((s) => s.status !== "cancelled");
+    const progress = await loadSoProgress(prisma, activeSo.map((s) => s.id));
+    const closed = (id: string) => progress[id]?.key === "done";
     const soValue = (s: (typeof salesOrders)[number]) => sum(s.items);
 
     // ---- Pipeline ----
+    // A draft invoice is not booked yet, so it is neither sales nor a receivable.
+    const issued = invoices.filter((i) => i.status !== "draft");
+    const offered = quotations.filter((q) => q.status !== "draft" && q.status !== "cancelled");
     const invoicedSoIds = new Set(invoices.filter((i) => i.soId).map((i) => i.soId as string));
-    const paidInvoices = invoices.filter((i) => Number(i.paidAmount) >= Number(i.grandTotal) && Number(i.grandTotal) > 0);
+    const paidInvoices = issued.filter((i) => Number(i.paidAmount) >= Number(i.grandTotal) && Number(i.grandTotal) > 0);
     const funnel = [
-      { key: "rfq", label: "RFQ diterima", count: rfqs.length, value: null as number | null },
-      { key: "quotation", label: "Quotation dikirim", count: quotations.length, value: quotations.reduce((s, q) => s + sum(q.items), 0) },
-      { key: "so", label: "Sales Order (PO customer, sebelum PPN)", count: activeSo.length, value: activeSo.reduce((s, o) => s + soValue(o), 0) },
-      { key: "delivered", label: "Sudah dikirim (nilai SO sebelum PPN)", count: activeSo.filter((s) => s.deliveries.length > 0).length, value: activeSo.filter((s) => s.deliveries.length > 0).reduce((s, o) => s + soValue(o), 0) },
-      { key: "invoiced", label: "Sudah ditagih (termasuk PPN)", count: invoices.length, value: invoices.reduce((s, i) => s + Number(i.grandTotal), 0) },
-      { key: "paid", label: "Sudah dibayar lunas (termasuk PPN)", count: paidInvoices.length, value: paidInvoices.reduce((s, i) => s + Number(i.grandTotal), 0) },
+      { key: "rfq", label: "RFQs received", count: rfqs.length, value: null as number | null },
+      { key: "quotation", label: "Quotations sent", count: offered.length, value: offered.reduce((s, q) => s + sum(q.items), 0) },
+      { key: "so", label: "Sales Orders", count: activeSo.length, value: activeSo.reduce((s, o) => s + soValue(o), 0) },
+      { key: "delivered", label: "Sales Orders delivered", count: activeSo.filter((s) => s.deliveries.length > 0).length, value: activeSo.filter((s) => s.deliveries.length > 0).reduce((s, o) => s + soValue(o), 0) },
+      { key: "invoiced", label: "Invoices issued", count: issued.length, value: issued.reduce((s, i) => s + Number(i.totalAmount), 0) },
+      { key: "paid", label: "Invoices paid", count: paidInvoices.length, value: paidInvoices.reduce((s, i) => s + Number(i.totalAmount), 0) },
     ];
 
     const byCustomer = new Map<string, { name: string; soCount: number; soValue: number; invoicedNet: number; invoicedTax: number; invoiced: number; paid: number }>();
@@ -98,7 +104,7 @@ export async function GET() {
       r.soCount++;
       r.soValue += soValue(s);
     }
-    for (const i of invoices) {
+    for (const i of issued) {
       const r = row(i.customer.id, i.customer.name);
       r.invoicedNet += Number(i.totalAmount);
       r.invoicedTax += Number(i.taxAmount);
@@ -112,38 +118,30 @@ export async function GET() {
       .sort((a, b) => a.requestDate.getTime() - b.requestDate.getTime())
       .map((r) => ({ id: r.id, number: r.number, customer: r.customer.name, date: r.requestDate }));
     const notDelivered = activeSo
-      .filter((s) => s.deliveries.length === 0 && !invoicedSoIds.has(s.id) && s.status !== "invoiced" && s.status !== "delivered")
+      .filter((s) => s.deliveries.length === 0 && !closed(s.id))
       .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: soValue(s), date: s.poDate }));
     const notInvoiced = activeSo
-      .filter((s) => s.deliveries.length > 0 && !invoicedSoIds.has(s.id) && s.status !== "invoiced")
+      .filter((s) => s.deliveries.length > 0 && !invoicedSoIds.has(s.id) && !closed(s.id))
       .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: soValue(s), date: s.poDate }));
 
     // ---- Aging (piutang dan utang) ----
-    const now = Date.now();
+    const now = new Date();
     type AgingDoc = {
-      id: string; number: string; party: string; date: Date; dueDate: Date | null; grand: number; paid: number;
+      id: string; number: string; party: string; date: Date; dueDate: Date | null; money: ReturnType<typeof computeInvoiceMoney>;
       items: { lineNumber: number; partNumber: string | null; description: string; quantity: number; unit: string | null; unitPrice: number; subtotal: number }[];
     };
     const buildAging = (docs: AgingDoc[]) => {
-      const buckets = [
-        { key: "current", label: "Belum jatuh tempo", total: 0, count: 0 },
-        { key: "d1_30", label: "1–30 hari", total: 0, count: 0 },
-        { key: "d31_60", label: "31–60 hari", total: 0, count: 0 },
-        { key: "d61_90", label: "61–90 hari", total: 0, count: 0 },
-        { key: "d90", label: "> 90 hari", total: 0, count: 0 },
-      ];
+      const buckets = (["not_due", "1-30", "31-60", "61-90", "90+"] as AgingBucket[]).map((key) => ({ key, total: 0, count: 0 }));
       const rows = docs
-        .map((d) => ({ d, balance: d.grand - d.paid }))
-        .filter((x) => x.balance > 0.5)
-        .map(({ d, balance }) => {
-          const due = d.dueDate ?? d.date;
-          const daysOverdue = Math.floor((now - due.getTime()) / DAY);
-          const idx = daysOverdue <= 0 ? 0 : daysOverdue <= 30 ? 1 : daysOverdue <= 60 ? 2 : daysOverdue <= 90 ? 3 : 4;
-          buckets[idx].total += balance;
-          buckets[idx].count++;
+        .filter((d) => d.money.balanceDue > 0.5)
+        .map((d) => {
+          const bucket = agingBucket(d.money);
+          const at = buckets.find((b) => b.key === bucket)!;
+          at.total += d.money.balanceDue;
+          at.count++;
           return {
             id: d.id, invoiceNumber: d.number, customer: d.party, invoiceDate: d.date, dueDate: d.dueDate,
-            grandTotal: d.grand, balance, daysOverdue: Math.max(daysOverdue, 0), bucket: buckets[idx].key, items: d.items,
+            grandTotal: d.money.grandTotal, balance: d.money.balanceDue, daysOverdue: d.money.daysOverdue, bucket, items: d.items,
           };
         })
         .sort((x, y) => y.daysOverdue - x.daysOverdue);
@@ -154,7 +152,7 @@ export async function GET() {
       for (const r of rows) {
         const c = byParty.get(r.customer) ?? {
           customer: r.customer, invoiceCount: 0, totalInvoice: 0, balance: 0, oldest: 0,
-          buckets: { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90: 0 },
+          buckets: Object.fromEntries(buckets.map((b) => [b.key, 0])),
         };
         c.invoiceCount++;
         c.totalInvoice += r.grandTotal;
@@ -171,10 +169,11 @@ export async function GET() {
         invoices: rows,
       };
     };
+    // Without a due date a document counts as due on its own date.
     const aging = buildAging(
-      invoices.map((i) => ({
+      issued.map((i) => ({
         id: i.id, number: i.invoiceNumber, party: i.customer.name, date: i.invoiceDate, dueDate: i.dueDate,
-        grand: Number(i.grandTotal), paid: Number(i.paidAmount),
+        money: computeInvoiceMoney({ ...i, dueDate: i.dueDate ?? i.invoiceDate }, now),
         items: i.items.map((it) => ({ lineNumber: it.lineNumber, partNumber: it.partNumber, description: it.description, quantity: Number(it.quantity), unit: it.unit, unitPrice: Number(it.unitPrice), subtotal: Number(it.subtotal) })),
       }))
     );
@@ -183,7 +182,7 @@ export async function GET() {
         .filter((bl) => bl.status !== "draft")
         .map((bl) => ({
           id: bl.id, number: bl.vendorInvoiceNumber ? `${bl.billNumber} (${bl.vendorInvoiceNumber})` : bl.billNumber,
-          party: bl.supplier.name, date: bl.billDate, dueDate: bl.dueDate, grand: Number(bl.grandTotal), paid: Number(bl.paidAmount),
+          party: bl.supplier.name, date: bl.billDate, dueDate: bl.dueDate, money: computeInvoiceMoney({ ...bl, dueDate: bl.dueDate ?? bl.billDate }, now),
           items: bl.items.map((it) => ({ lineNumber: it.lineNumber, partNumber: null, description: it.description, quantity: Number(it.quantity), unit: it.unit, unitPrice: Number(it.unitPrice), subtotal: Number(it.subtotal) })),
         }))
     );
@@ -250,19 +249,19 @@ export async function GET() {
         // only known cost is a draft estimate must show no margin, not a false
         // 100% margin from treating that unconfirmed cost as zero.
         const hasCost = !!c && (c.actual > 0 || c.committed > 0);
-        const cost = c ? c.actual + c.committed : null; // draftOnly deliberately excluded
+        const cost = hasCost ? c.actual + c.committed : null; // draftOnly deliberately excluded
         return {
           id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, revenue,
           cost, poCount: c?.poCount ?? 0, billCount: c?.billCount ?? 0,
           costActual: c?.actual ?? 0, costCommitted: c?.committed ?? 0, costDraftOnly: c?.draftOnly ?? 0,
           costIsAllocated: c?.allocated ?? false,
           costIsFinal: !!c && c.actual > 0 && c.committed === 0, // fully billed, nothing left as a mere commitment
-          margin: hasCost ? revenue - (cost as number) : null,
-          marginPct: hasCost && revenue > 0 ? ((revenue - (cost as number)) / revenue) * 100 : null,
+          margin: cost !== null ? revenue - cost : null,
+          marginPct: cost !== null && revenue > 0 ? ((revenue - cost) / revenue) * 100 : null,
         };
       })
       .sort((a, b) => b.revenue - a.revenue);
-    const withCost = marginRows.filter((r) => r.cost !== null && (r.costActual > 0 || r.costCommitted > 0));
+    const withCost = marginRows.filter((r) => r.cost !== null);
 
     const access = await getAccess();
     const financeView = !!access && can(access.perms, ["finance"], "view");

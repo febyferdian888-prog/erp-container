@@ -27,7 +27,7 @@ const ADMIN_OVERRIDE_ROLE = "Admin";
 
 export class ApprovalRequiredError extends Error {
   constructor(public threshold: number) {
-    super(`Dokumen ini bernilai di atas Rp ${threshold.toLocaleString("id-ID")} dan harus disetujui dulu sebelum dikirim.`);
+    super(`This document is worth more than Rp ${threshold.toLocaleString("id-ID")} and must be approved before it can be sent.`);
   }
 }
 
@@ -192,21 +192,22 @@ export async function assertReleaseAllowed(
   throw new ApprovalRequiredError(threshold);
 }
 
-export async function canDecideApprovals(userId: string) {
-  const memberships = await prisma.userMembership.findMany({
-    where: { userId, isActive: true },
-    include: { role: true },
-  });
-  const roleNames = new Set(memberships.map((m) => m.role.name));
-  return Array.from(roleNames).some((r) => r === ADMIN_OVERRIDE_ROLE || Object.values(APPROVAL_TIERS).flat().includes(r));
+/** Once a tier signs off, the next one is asked right away, on behalf of whoever submitted the document. */
+export async function askNextTier(db: Db, signed: { referenceType: string; referenceId: string; approverRole: string; requestedBy: string | null; documentLabel: string | null }, amount: number) {
+  const { state, tiers } = await tierState(db, signed.referenceType, signed.referenceId, amount);
+  const at = tiers.findIndex((t) => t.role === signed.approverRole);
+  const next = tiers[at + 1];
+  if (state !== "none" || tiers[at]?.status !== "approved" || next?.status !== "none") return;
+  const { referenceType, referenceId, requestedBy, documentLabel } = signed;
+  await db.approval.create({ data: { referenceType, referenceId, approverRole: next.role, status: "pending", amount, requestedBy, documentLabel } });
 }
 
-// Whether this user can decide THIS specific tier (its approverRole),
-// vs. just being able to decide approvals in general.
-export async function canDecideTier(userId: string, approverRole: string) {
+/** Which tiers this user may sign off: the ones for their own roles, or every one for an Admin. */
+export async function decider(userId: string) {
   const memberships = await prisma.userMembership.findMany({
     where: { userId, isActive: true },
-    include: { role: true },
+    select: { role: { select: { name: true } } },
   });
-  return memberships.some((m) => m.role.name === approverRole || m.role.name === ADMIN_OVERRIDE_ROLE);
+  const roles = new Set(memberships.map((m) => m.role.name));
+  return (approverRole: string) => roles.has(ADMIN_OVERRIDE_ROLE) || roles.has(approverRole);
 }

@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
       where: { companyId_code: { companyId, code } },
     });
     if (existing) {
-      return NextResponse.json({ error: "Warehouse code already exists" }, { status: 400 });
+      return NextResponse.json({ error: "This warehouse code is already used." }, { status: 400 });
     }
 
     const warehouse = await prisma.warehouse.create({

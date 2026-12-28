@@ -16,12 +16,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { price } = await req.json();
     const newPrice = Number(price);
     if (!Number.isFinite(newPrice) || newPrice <= 0) {
-      return NextResponse.json({ error: "Harga harus lebih dari 0" }, { status: 400 });
+      return NextResponse.json({ error: "The price must be greater than 0" }, { status: 400 });
     }
 
     const source = await prisma.product.findFirst({ where: { id, deletedAt: null } });
     if (!source || !(await userHasCompanyAccess(prisma, session.user.id, source.companyId))) {
-      return NextResponse.json({ error: "Sparepart tidak ditemukan" }, { status: 404 });
+      return NextResponse.json({ error: "Product not found. It may have been deleted." }, { status: 404 });
     }
 
     // Only treat a trailing "-N" as a price suffix when the part without it is itself a registered part.

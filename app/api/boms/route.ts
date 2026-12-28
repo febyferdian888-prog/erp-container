@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
       },
       include: {
         project: { select: { id: true, projectNumber: true, projectName: true } },
-        items: true,
+        items: { include: { product: { select: { sku: true, name: true } } } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
 
     if (!projectId || !title || !items?.length) {
       return NextResponse.json(
-        { error: "projectId, title, and at least one item are required" },
+        { error: "Choose a project, enter a title, and add at least one material." },
         { status: 400 }
       );
     }

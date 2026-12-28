@@ -42,6 +42,12 @@ export async function recalcSalesOrderStatus(tx: Tx, soId: string | null | undef
   if (next !== so.status) await tx.salesOrder.update({ where: { id: soId }, data: { status: next } });
 }
 
+export class StockShortError extends Error {
+  constructor(sku: string, have: number, need: number) {
+    super(`Not enough stock of ${sku}: ${have.toLocaleString("id-ID")} available, ${need.toLocaleString("id-ID")} needed.`);
+  }
+}
+
 // Delivery items are matched to the sparepart master by part number == product SKU.
 export async function applyDeliveryStock(
   tx: Tx,
@@ -65,7 +71,7 @@ export async function applyDeliveryStock(
     });
     const onHand = stock ? Number(stock.quantity) : 0;
     if (onHand < qty) {
-      throw new Error(`Insufficient stock for ${product.sku}: ${onHand} on hand, ${qty} needed`);
+      throw new StockShortError(product.sku, onHand, qty);
     }
     await tx.stock.update({ where: { id: stock!.id }, data: { quantity: { decrement: qty } } });
     await tx.stockMovement.create({
@@ -77,8 +83,8 @@ export async function applyDeliveryStock(
         referenceId: delivery.id,
         quantity: qty,
         type: "OUT",
-        reason: "Delivery to customer",
-        notes: `Shipped on ${delivery.deliveryNumber}`,
+        reason: "Ship to customer",
+        notes: `Shipped with ${delivery.deliveryNumber}`,
         createdBy: userEmail,
       },
     });

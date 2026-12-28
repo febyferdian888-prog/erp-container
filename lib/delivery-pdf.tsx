@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
 });
 
 function formatDateLong(d: string): string {
-  return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+  return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 function estimateLines(text: string, colWidthPt: number, fontSize: number): number {
@@ -161,7 +161,7 @@ function Header({ data }: { data: DeliveryPdfData }) {
         {locality.trim() ? <Text style={styles.companyLine}>{locality.trim()}</Text> : null}
       </View>
       <View style={styles.titleCol}>
-        <Text style={styles.docTitle}>SURAT JALAN</Text>
+        <Text style={styles.docTitle}>DELIVERY ORDER</Text>
         <Text style={styles.docMeta}>{data.deliveryNumber}</Text>
         <Text style={styles.docMeta}>{formatDateLong(data.deliveryDate)}</Text>
       </View>
@@ -174,9 +174,9 @@ function TableHead() {
     <View style={styles.tableHead}>
       <Text style={[styles.th, styles.colNo]}>No.</Text>
       <Text style={[styles.th, styles.colPart]}>Part Number</Text>
-      <Text style={[styles.th, styles.colDesc]}>Uraian Barang</Text>
+      <Text style={[styles.th, styles.colDesc]}>Item Description</Text>
       <Text style={[styles.th, styles.colQty]}>Qty</Text>
-      <Text style={[styles.th, styles.colUnit]}>Sat.</Text>
+      <Text style={[styles.th, styles.colUnit]}>Unit</Text>
       <Text style={[styles.th, styles.colRemark]}>Remark</Text>
     </View>
   );
@@ -199,69 +199,69 @@ function MetaBlock({ data }: { data: DeliveryPdfData }) {
   return (
     <View style={styles.metaBlock}>
       <View style={styles.customerCol}>
-        <Text style={styles.label}>DIKIRIM KEPADA</Text>
+        <Text style={styles.label}>DELIVERED TO</Text>
         <Text style={styles.customerName}>{data.customer.name}</Text>
         <Text style={styles.customerLine}>{data.shippingAddress || data.customer.address}</Text>
         {!data.shippingAddress && data.customer.city ? <Text style={styles.customerLine}>{data.customer.city}</Text> : null}
       </View>
       <View style={styles.fieldsCol}>
-        <Text>No. PO / referensi: {data.poReference || "-"}</Text>
-        <Text>No. kendaraan: {data.vehicleNumber || "-"}</Text>
-        <Text>Nama sopir: {data.driverName || "-"}</Text>
+        <Text>PO no. / reference: {data.poReference || "-"}</Text>
+        <Text>Vehicle no.: {data.vehicleNumber || "-"}</Text>
+        <Text>Driver name: {data.driverName || "-"}</Text>
       </View>
     </View>
   );
 }
 
-// Unit-aware line count: "Jumlah baris barang" per the panduan is distinct
-// from summed quantity, and different units are never added together.
-function lineCountByUnit(items: DeliveryPdfItem[]): string {
+// Counts lines, not quantity. The company guide keeps units apart, so mixed units are listed one by one.
+function unitsOf(items: DeliveryPdfItem[]): string {
   const byUnit = new Map<string, number>();
   for (const item of items) {
-    const unit = item.unit || "-";
+    const unit = item.unit || "no unit";
     byUnit.set(unit, (byUnit.get(unit) || 0) + 1);
   }
-  return Array.from(byUnit.entries()).map(([unit, count]) => `${count} baris (${unit})`).join(", ");
+  if (byUnit.size === 1) return [...byUnit.keys()][0];
+  return [...byUnit].map(([unit, count]) => `${count} in ${unit}`).join(", ");
 }
 
 function ClosingBlock({ data }: { data: DeliveryPdfData }) {
   return (
     <View style={styles.closing} wrap={false}>
-      <Text style={styles.count}>Jumlah baris barang: {data.items.length} — {lineCountByUnit(data.items)}</Text>
+      <Text style={styles.count}>Item lines: {data.items.length} ({unitsOf(data.items)})</Text>
       <View style={styles.notesBox}>
         <View style={styles.notesCol}>
-          <Text style={{ fontWeight: 700 }}>CATATAN PENGIRIMAN / SELISIH / KONDISI</Text>
+          <Text style={{ fontWeight: 700 }}>DELIVERY NOTES / DISCREPANCIES / CONDITION</Text>
           <View style={styles.blankLine} />
           <View style={styles.blankLine} />
         </View>
         <View style={styles.cautionCol}>
-          <Text style={{ fontWeight: 700 }}>PERHATIAN</Text>
-          <Text>1. Surat jalan adalah bukti pengiriman barang.</Text>
-          <Text>2. Surat jalan bukan bukti penjualan.</Text>
-          <Text>3. Invoice diterbitkan terpisah sebagai bukti penjualan.</Text>
+          <Text style={{ fontWeight: 700 }}>PLEASE NOTE</Text>
+          <Text>1. This delivery order is proof of delivery.</Text>
+          <Text>2. This delivery order is not proof of sale.</Text>
+          <Text>3. The invoice is issued separately as proof of sale.</Text>
         </View>
       </View>
       <Text style={styles.receipt}>
-        Penerimaan dikonfirmasi sesuai jumlah dan kondisi aktual. Selisih atau kerusakan dicatat pada kolom catatan di atas. Tanda tangan dan cap perusahaan penerima:
+        Receipt is confirmed for the actual quantity and condition. Discrepancies or damage are written in the notes above. Recipient&apos;s signature and company stamp:
       </Text>
       <View style={styles.signs}>
         <View style={styles.signCol}>
-          <Text style={{ fontWeight: 700, fontSize: 9 }}>Penerima / Pembeli</Text>
+          <Text style={{ fontWeight: 700, fontSize: 9 }}>Recipient / Buyer</Text>
           <View style={styles.signSpace} />
-          <Text style={styles.signCaption}>Nama: {data.receivedByName || "..............................."}</Text>
-          <Text style={styles.signCaption}>Tanggal:</Text>
+          <Text style={styles.signCaption}>Name: {data.receivedByName || "..............................."}</Text>
+          <Text style={styles.signCaption}>Date:</Text>
         </View>
         <View style={styles.signCol}>
-          <Text style={{ fontWeight: 700, fontSize: 9 }}>Bagian Pengiriman</Text>
+          <Text style={{ fontWeight: 700, fontSize: 9 }}>Shipping Department</Text>
           <View style={styles.signSpace} />
           {data.shipmentByName ? <Text style={[styles.signCaption, { fontWeight: 700 }]}>{data.shipmentByName}</Text> : null}
-          <Text style={styles.signCaption}>Tanggal:</Text>
+          <Text style={styles.signCaption}>Date:</Text>
         </View>
         <View style={styles.signCol}>
-          <Text style={{ fontWeight: 700, fontSize: 9 }}>Mengetahui</Text>
+          <Text style={{ fontWeight: 700, fontSize: 9 }}>Acknowledged by</Text>
           <View style={styles.signSpace} />
           {data.acknowledgedByName ? <Text style={[styles.signCaption, { fontWeight: 700 }]}>{data.acknowledgedByName}</Text> : null}
-          <Text style={styles.signCaption}>Tanggal:</Text>
+          <Text style={styles.signCaption}>Date:</Text>
         </View>
       </View>
     </View>
@@ -272,7 +272,7 @@ function Footer({ number, pageNumber, totalPages }: { number: string; pageNumber
   return (
     <View style={styles.footer} fixed>
       <Text>{number}</Text>
-      <Text>Halaman {pageNumber} dari {totalPages}</Text>
+      <Text>Page {pageNumber} of {totalPages}</Text>
     </View>
   );
 }
@@ -292,7 +292,7 @@ export function DeliveryPdfDocument({ data }: { data: DeliveryPdfData }) {
               {chunk.items.map((item) => (
                 <ItemRow key={item.lineNumber} item={item} />
               ))}
-              {!chunk.isLast ? <Text style={styles.continuationNote}>bersambung ke halaman berikutnya</Text> : null}
+              {!chunk.isLast ? <Text style={styles.continuationNote}>continued on the next page</Text> : null}
             </>
           ) : null}
           {chunk.hasClosing ? <ClosingBlock data={data} /> : null}

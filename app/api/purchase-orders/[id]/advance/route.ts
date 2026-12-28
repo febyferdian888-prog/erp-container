@@ -7,7 +7,7 @@ import { userHasCompanyAccess } from "@/lib/company-access";
 import { ApprovalRequiredError, assertReleaseAllowed } from "@/lib/approval";
 import { ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 import { loadPoStages } from "@/lib/po-workflow";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -27,14 +27,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       include: { items: true, sources: { select: { soId: true } }, supplier: { select: { name: true } } },
     });
     if (!po || !(await userHasCompanyAccess(prisma, session.user.id, po.companyId))) {
-      return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
+      return NextResponse.json({ error: "Purchase Order not found" }, { status: 404 });
     }
 
     const subtotal = po.items.reduce((s, i) => s + Number(i.subtotal), 0);
     const stage = (await loadPoStages(prisma, [id]))[id];
 
     if (action === "send") {
-      if (po.status !== "draft") return NextResponse.json({ error: "PO ini sudah dikirim" }, { status: 400 });
+      if (po.status !== "draft") return NextResponse.json({ error: "This PO has already been sent" }, { status: 400 });
       try {
         await assertReleaseAllowed(prisma, "PurchaseOrder", id, subtotal, po.status, "sent");
       } catch (e) {
@@ -49,9 +49,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     if (action === "confirm") {
-      if (po.status !== "sent") return NextResponse.json({ error: "PO harus berstatus terkirim untuk dikonfirmasi" }, { status: 400 });
+      if (po.status !== "sent") return NextResponse.json({ error: "The PO must be sent before it can be confirmed" }, { status: 400 });
       if (Number(po.dpPercent) > 0 && !(stage.dpBill && stage.dpBill.status !== "draft" && stage.dpBill.paidAmount + 0.5 >= stage.dpBill.grandTotal)) {
-        return NextResponse.json({ error: "DP belum dibayar Finance. Buat tagihan DP dan tunggu pembayarannya dulu." }, { status: 400 });
+        return NextResponse.json({ error: "Finance has not paid the DP. Create the DP bill and wait for its payment first." }, { status: 400 });
       }
       await prisma.$transaction(async (tx) => {
         await tx.purchaseOrder.update({ where: { id }, data: { status: "confirmed" } });
@@ -62,15 +62,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if (action === "dp_bill") {
       const dpPercent = Number(po.dpPercent);
-      if (!["sent", "confirmed"].includes(po.status)) return NextResponse.json({ error: "Kirim PO ke vendor dulu sebelum meminta DP" }, { status: 400 });
-      if (dpPercent <= 0) return NextResponse.json({ error: "PO ini tidak punya DP. Isi persentase DP di form PO." }, { status: 400 });
-      if (stage.dpBill) return NextResponse.json({ error: `Tagihan DP sudah ada: ${stage.dpBill.billNumber}` }, { status: 400 });
+      if (!["sent", "confirmed"].includes(po.status)) return NextResponse.json({ error: "Send the PO to the vendor before requesting the DP" }, { status: 400 });
+      if (dpPercent <= 0) return NextResponse.json({ error: "This PO has no DP. Enter the DP percentage on the PO." }, { status: 400 });
+      if (stage.dpBill) return NextResponse.json({ error: `A DP bill already exists: ${stage.dpBill.billNumber}` }, { status: 400 });
 
       const totalAmount = r2((subtotal * dpPercent) / 100);
       const ppn = Number(po.ppnPercent);
       const taxAmount = r2((totalAmount * ppn) / 100);
-      const { year, start, end } = currentYearRange();
-      const count = await prisma.bill.count({ where: { companyId: po.companyId, createdAt: { gte: start, lt: end } } });
       const today = new Date();
       const due = new Date(today.getTime() + 3 * 86400000);
 
@@ -82,7 +80,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           soId: po.soId || po.sources[0]?.soId || null,
           billKind: "down_payment",
           status: "draft",
-          billNumber: formatDocumentNumber("BILL", year, count + 1),
+          billNumber: await nextNumber(prisma, "BILL", po.companyId),
           billDate: today,
           dueDate: due,
           paymentTerms: "DP",
@@ -90,13 +88,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           totalAmount,
           taxAmount,
           grandTotal: r2(totalAmount + taxAmount),
-          notes: `Uang muka (DP) ${dpPercent}% untuk ${po.poNumber} — ${po.supplier?.name ?? ""}. Menunggu tagihan/proforma DP dari vendor: Purchasing mengunggah PDF dan menandainya masuk agar Finance bisa membayar. Tagihan akhir nanti hanya sisa setelah DP.`,
+          notes: `Down payment (DP) ${dpPercent}% for ${po.poNumber}, ${po.supplier?.name ?? ""}. The final bill covers only the balance after the DP.`,
           createdBy: session.user.email,
           items: {
             create: [
               {
                 lineNumber: 1,
-                description: `Uang muka (DP) ${dpPercent}% ${po.poNumber}`,
+                description: `Down payment (DP) ${dpPercent}% ${po.poNumber}`,
                 quantity: 1,
                 unit: "lot",
                 unitPrice: totalAmount,
@@ -110,7 +108,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ ok: true, billId: bill.id, billNumber: bill.billNumber });
     }
 
-    return NextResponse.json({ error: "Aksi tidak dikenal" }, { status: 400 });
+    return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
     console.error("POST /api/purchase-orders/[id]/advance error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

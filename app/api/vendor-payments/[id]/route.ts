@@ -7,6 +7,8 @@ import { syncJournal } from "@/lib/accounting";
 import { guard } from "@/lib/rbac";
 import { userHasCompanyAccess } from "@/lib/company-access";
 
+const FROM_CUSTOMER = "This is money from a customer. Open it from the Receipts page.";
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -61,15 +63,16 @@ export async function PUT(
     if (!membership) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
+    if (!payment.supplierId) return NextResponse.json({ error: FROM_CUSTOMER }, { status: 400 });
 
     const body = await req.json();
     const { paymentDate, amount, method, bankAccount, description, notes, status } = body;
 
     if (amount !== undefined && (!Number.isFinite(Number(amount)) || Number(amount) <= 0)) {
-      return NextResponse.json({ error: "Jumlah pembayaran harus lebih dari 0" }, { status: 400 });
+      return NextResponse.json({ error: "The payment amount must be greater than 0" }, { status: 400 });
     }
     if (paymentDate !== undefined && Number.isNaN(new Date(paymentDate).getTime())) {
-      return NextResponse.json({ error: "Tanggal pembayaran tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid payment date" }, { status: 400 });
     }
 
     const amountChanged =
@@ -79,7 +82,7 @@ export async function PUT(
       if (bill) {
         const room = Number(bill.grandTotal) - Number(bill.paidAmount) + Number(payment.amount);
         if (Number(amount) > room + 0.5) {
-          return NextResponse.json({ error: "Jumlah melebihi sisa tagihan bill ini" }, { status: 400 });
+          return NextResponse.json({ error: "The amount exceeds this bill's balance" }, { status: 400 });
         }
       }
     }
@@ -139,6 +142,7 @@ export async function DELETE(
     if (!membership) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
+    if (!payment.supplierId) return NextResponse.json({ error: FROM_CUSTOMER }, { status: 400 });
 
     await prisma.$transaction(async (tx) => {
       if (payment.referenceType === "Bill" && payment.referenceId) {

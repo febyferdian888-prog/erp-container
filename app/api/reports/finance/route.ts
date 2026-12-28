@@ -2,7 +2,9 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { isPast, todayInJakarta } from "@/lib/due";
 import { guard } from "@/lib/rbac";
+import { ACCOUNT } from "@/lib/accounting";
 
 const DEBIT_NORMAL = new Set(["Asset", "Expense"]);
 
@@ -16,9 +18,9 @@ export async function GET(req: NextRequest) {
     const companyIds = user.memberships.map((m) => m.companyId);
 
     const url = new URL(req.url);
-    const now = new Date();
-    const from = new Date(url.searchParams.get("from") || `${now.getFullYear()}-01-01`);
-    const to = new Date(url.searchParams.get("to") || now.toISOString().slice(0, 10));
+    const today = todayInJakarta();
+    const from = new Date(url.searchParams.get("from") || `${today.slice(0, 4)}-01-01`);
+    const to = new Date(url.searchParams.get("to") || today);
     const toEnd = new Date(to.getTime() + 86400000); // exclusive
     const accountParam = url.searchParams.get("account");
 
@@ -53,8 +55,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const typeOf = (code: string) => info.get(code)?.type ?? "Lainnya";
-    const nameOf = (code: string) => info.get(code)?.name ?? "(akun tidak terdaftar)";
+    const typeOf = (code: string) => info.get(code)?.type ?? "Other";
+    const nameOf = (code: string) => info.get(code)?.name ?? "(unregistered account)";
     const balance = (code: string, t: { d: number; c: number }) => (DEBIT_NORMAL.has(typeOf(code)) ? t.d - t.c : t.c - t.d);
     const list = (m: Map<string, { d: number; c: number }>, type: string) =>
       [...m.entries()]
@@ -96,7 +98,7 @@ export async function GET(req: NextRequest) {
 
     // ledger for one account
     type LedgerRow = {
-      date: Date; number: string; description: string | null; debit: number; credit: number;
+      entryId: string; date: Date; number: string; description: string | null; debit: number; credit: number;
       balance: number; sourceType: string | null; sourceId: string | null;
     };
     let ledger: { code: string; name: string; opening: number; rows: LedgerRow[] } | null = null;
@@ -111,8 +113,10 @@ export async function GET(req: NextRequest) {
           running += debitNormal ? d - c : c - d;
           if (e.entryDate >= from) {
             rows.push({
-              date: e.entryDate, number: e.entryNumber, description: l.description || e.description,
-              debit: d, credit: c, balance: running, sourceType: e.sourceType, sourceId: e.sourceId,
+              entryId: e.id, date: e.entryDate, number: e.entryNumber, description: l.description || e.description,
+              debit: d, credit: c, balance: running, sourceId: e.sourceId,
+              // Receipts and vendor payments share one table; only the latter touch payables.
+              sourceType: e.sourceType === "Payment" && e.lines.some((x) => x.accountCode === ACCOUNT.AP) ? "VendorPayment" : e.sourceType,
             });
           }
         }
@@ -163,7 +167,6 @@ export async function GET(req: NextRequest) {
         orderBy: { billDate: "asc" },
       }),
     ]);
-    const nowMs = Date.now();
     const pph = {
       byCustomers: pphInvoices.map((i) => ({
         id: i.id, number: i.invoiceNumber, date: i.invoiceDate, party: i.customer.name, base: Number(i.totalAmount),
@@ -176,7 +179,7 @@ export async function GET(req: NextRequest) {
           id: b.id, number: b.vendorInvoiceNumber ? `${b.billNumber} (${b.vendorInvoiceNumber})` : b.billNumber, date: b.billDate,
           party: b.supplier.name, base: Number(b.totalAmount), amount: Number(b.pphAmount),
           proofNumber: b.pphProofNumber, proofDate: b.pphProofDate, remittedAt: b.pphRemittedAt,
-          dueDate: due, overdue: !b.pphRemittedAt && nowMs > due.getTime() + 86400000,
+          dueDate: due, overdue: !b.pphRemittedAt && isPast(due),
         };
       }),
     };

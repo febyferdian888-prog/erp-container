@@ -2,10 +2,10 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 import { loadPoStages } from "@/lib/po-workflow";
-import { findUnlinkedProductLines, unlinkedProductMessage } from "@/lib/part-registry";
+import { findUnlinkedProductLines, unlinkedProductMessage, withPartNumbers } from "@/lib/part-registry";
 
 export async function GET(req: NextRequest) {
   try {
@@ -38,15 +38,18 @@ export async function GET(req: NextRequest) {
         sources: { select: { salesOrder: { select: { id: true, soNumber: true, poNumber: true } } } },
         items: true,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { poNumber: "desc" }],
     });
 
-    const stages = await loadPoStages(prisma, purchaseOrders.map((po) => po.id));
+    const [stages, lines] = await Promise.all([
+      loadPoStages(prisma, purchaseOrders.map((po) => po.id)),
+      withPartNumbers(prisma, purchaseOrders.flatMap((po) => po.items)),
+    ]);
     return NextResponse.json(
       purchaseOrders.map((po) => {
         const sos = new Map<string, { id: string; soNumber: string }>();
         for (const so of [po.salesOrder, ...po.sources.map((x) => x.salesOrder)]) if (so) sos.set(so.id, { id: so.id, soNumber: so.soNumber });
-        return { ...po, salesOrders: [...sos.values()], stage: stages[po.id] };
+        return { ...po, items: lines.filter((line) => line.poId === po.id), salesOrders: [...sos.values()], stage: stages[po.id] };
       })
     );
   } catch (error) {
@@ -87,7 +90,7 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !supplierId || !poDate || !items?.length) {
       return NextResponse.json(
-        { error: "companyId, supplierId, poDate, and at least one item are required" },
+        { error: "Choose a vendor, enter the PO date, and add at least one item." },
         { status: 400 }
       );
     }
@@ -97,11 +100,7 @@ export async function POST(req: NextRequest) {
       if (bad.length) return NextResponse.json({ error: unlinkedProductMessage(bad), code: "PRODUCT_NOT_LINKED" }, { status: 400 });
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.purchaseOrder.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const poNumber = formatDocumentNumber("PO", year, count + 1);
+    const poNumber = await nextNumber(prisma, "PO", companyId);
 
     const sourceSoIds: string[] = [...new Set<string>([...(soIds || []), ...(soId ? [soId] : [])])];
 
@@ -111,12 +110,18 @@ export async function POST(req: NextRequest) {
         : []
     );
 
+    // Bought for a project's request or order: the cost belongs to that project.
+    const project = projectId
+      || (prId && (await prisma.purchaseRequest.findUnique({ where: { id: prId }, select: { projectId: true } }))?.projectId)
+      || (sourceSoIds.length && (await prisma.salesOrder.findFirst({ where: { id: { in: sourceSoIds }, projectId: { not: null } }, select: { projectId: true } }))?.projectId)
+      || null;
+
     const purchaseOrder = await prisma.$transaction(async (tx) => {
       const po = await tx.purchaseOrder.create({
         data: {
           companyId,
           supplierId,
-          projectId: projectId || null,
+          projectId: project,
           prId: prId || null,
           soId: sourceSoIds[0] || null,
           sources: { create: sourceSoIds.map((id) => ({ soId: id })) },

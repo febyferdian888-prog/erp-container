@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (existing) {
-      return NextResponse.json({ error: "Customer code already exists" }, { status: 400 });
+      return NextResponse.json({ error: "This customer code is already used." }, { status: 400 });
     }
 
     const customer = await prisma.customer.create({

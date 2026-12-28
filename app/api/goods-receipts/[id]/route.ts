@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { nextNumber } from "@/lib/document-number";
 import { applyGoodsReceiptToStock, ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 
 export async function GET(
@@ -34,7 +35,16 @@ export async function GET(
       return NextResponse.json({ error: "Goods receipt not found" }, { status: 404 });
     }
 
-    return NextResponse.json(goodsReceipt);
+    const products = await prisma.product.findMany({
+      where: { id: { in: goodsReceipt.items.map((i) => i.productId).filter((v): v is string => !!v) } },
+      select: { id: true, sku: true, name: true },
+    });
+    const items = goodsReceipt.items.map((item) => {
+      const line = goodsReceipt.purchaseOrder.items.find((i) => i.id === item.poItemId);
+      const product = products.find((p) => p.id === item.productId);
+      return { ...item, partNumber: product?.sku ?? null, description: line?.description ?? product?.name ?? "Unnamed item", ordered: Number(line?.quantity ?? item.quantity), arrived: Number(line?.receivedQty ?? 0) };
+    });
+    return NextResponse.json({ ...goodsReceipt, items });
   } catch (error) {
     console.error("GET /api/goods-receipts/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -54,7 +64,7 @@ export async function PUT(
 
     const { id } = await params;
     const body = await req.json();
-    const { status, notes, warehouseId, items } = body;
+    const { status, notes, warehouseId, receiptDate, items } = body;
 
     const user = await prisma.user.findUnique({ where: { email: session.user.email } });
     const existing = await prisma.goodsReceipt.findUnique({
@@ -79,9 +89,13 @@ export async function PUT(
             data: { quantity: it.quantity, condition: it.condition, notes: it.notes },
           });
         }
-        if (warehouseId !== undefined) {
-          await tx.goodsReceipt.update({ where: { id }, data: { warehouseId: warehouseId || null } });
-        }
+        await tx.goodsReceipt.update({
+          where: { id },
+          data: {
+            ...(warehouseId !== undefined ? { warehouseId: warehouseId || null } : {}),
+            ...(receiptDate ? { receiptDate: new Date(receiptDate) } : {}),
+          },
+        });
       }
 
       const updated = await tx.goodsReceipt.update({
@@ -113,15 +127,14 @@ export async function PUT(
       if (needsClaim && existing.purchaseOrder.supplierId) {
         const alreadyClaimed = await tx.supplierClaim.findFirst({ where: { grId: id } });
         if (!alreadyClaimed) {
-          const count = await tx.supplierClaim.count({ where: { companyId: existing.companyId } });
           await tx.supplierClaim.create({
             data: {
               companyId: existing.companyId,
               grId: id,
               supplierId: existing.purchaseOrder.supplierId,
-              claimNumber: `CLM-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`,
+              claimNumber: await nextNumber(tx, "CLM", existing.companyId),
               status: "open",
-              reason: "Auto-generated: goods receipt has item(s) marked defect/partial during QC inspection.",
+              reason: "Created automatically because damaged or incomplete goods were found during inspection.",
               createdBy: user?.id || null,
             },
           });
@@ -165,21 +178,21 @@ export async function DELETE(
             });
           }
 
-          if (gr.warehouseId && item.productId) {
-            const stock = await tx.stock.findFirst({
-              where: { warehouseId: gr.warehouseId, productId: item.productId, locationId: null },
-            });
-            if (stock) {
-              await tx.stock.update({
-                where: { id: stock.id },
-                data: { quantity: { decrement: Number(item.quantity) } },
-              });
-            }
-          }
         }
 
+        // Reverses what really went into stock; damaged goods never did.
+        const moves = await tx.stockMovement.findMany({ where: { referenceType: "GoodsReceipt", referenceId: gr.id } });
+        for (const move of moves) {
+          await tx.stock.updateMany({
+            where: { warehouseId: move.warehouseId, productId: move.productId, locationId: null },
+            data: { quantity: { decrement: Number(move.quantity) } },
+          });
+        }
         await tx.stockMovement.deleteMany({ where: { referenceType: "GoodsReceipt", referenceId: gr.id } });
       }
+
+      await tx.goodsReceipt.update({ where: { id }, data: { deletedAt: new Date() } });
+      if (!gr.stockApplied) return;
 
       const poItems = await tx.purchaseOrderItem.findMany({ where: { poId: gr.poId } });
       const allReceived = poItems.every((i) => Number(i.receivedQty) >= Number(i.quantity));
@@ -188,8 +201,7 @@ export async function DELETE(
         where: { id: gr.poId },
         data: { status: allReceived ? "received" : anyReceived ? "partial_received" : "confirmed" },
       });
-
-      await tx.goodsReceipt.update({ where: { id }, data: { deletedAt: new Date() } });
+      await ensureAutoGoodsReceipt(tx, gr.poId, session.user!.email!);
     });
 
     return NextResponse.json({ success: true });

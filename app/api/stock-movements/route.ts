@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { StockShortError } from "@/lib/workflow";
 
 export async function GET(req: NextRequest) {
   try {
@@ -54,22 +55,22 @@ export async function POST(req: NextRequest) {
 
     if (!warehouseId || !productId || !type || quantity === undefined || quantity === null) {
       return NextResponse.json(
-        { error: "warehouseId, productId, type, and quantity are required" },
+        { error: "Choose a warehouse and product, then enter the quantity." },
         { status: 400 }
       );
     }
     if (!["IN", "OUT", "ADJUSTMENT"].includes(type)) {
-      return NextResponse.json({ error: "type must be IN, OUT, or ADJUSTMENT" }, { status: 400 });
+      return NextResponse.json({ error: "Unknown movement type." }, { status: 400 });
     }
 
     const product = await prisma.product.findUnique({ where: { id: productId } });
     if (!product) {
-      return NextResponse.json({ error: "Product not found" }, { status: 404 });
+      return NextResponse.json({ error: "Product not found. It may have been deleted." }, { status: 404 });
     }
 
     const magnitude = Math.abs(Number(quantity));
     if (magnitude === 0) {
-      return NextResponse.json({ error: "Quantity must not be zero" }, { status: 400 });
+      return NextResponse.json({ error: "The quantity cannot be 0." }, { status: 400 });
     }
     const delta = type === "OUT" ? -magnitude : type === "IN" ? magnitude : Number(quantity);
 
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
       const currentQty = existingStock ? Number(existingStock.quantity) : 0;
       const newQty = currentQty + delta;
       if (newQty < 0) {
-        throw new Error(`Insufficient stock: only ${currentQty} available`);
+        throw new StockShortError(product.name, currentQty, -delta);
       }
 
       if (existingStock) {
@@ -102,7 +103,8 @@ export async function POST(req: NextRequest) {
           unitId: product.unitId,
           referenceType: "Manual",
           referenceId: "manual-entry",
-          quantity: magnitude,
+          // Only an adjustment goes both ways, so only it carries a sign.
+          quantity: type === "ADJUSTMENT" ? delta : magnitude,
           type,
           reason,
           notes,
@@ -121,7 +123,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
     console.error("POST /api/stock-movements error:", error);
-    const message = error instanceof Error ? error.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: message.startsWith("Insufficient") ? 400 : 500 });
+    if (error instanceof StockShortError) return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

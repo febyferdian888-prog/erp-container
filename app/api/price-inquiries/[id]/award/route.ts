@@ -19,7 +19,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       purchaseOrders: created.map((c) => ({ ...c, supplierName: suppliers.find((s) => s.id === c.supplierId)?.name ?? "" })),
     });
   } catch (error) {
-    if (error instanceof Error && /belum|tidak ditemukan/i.test(error.message)) {
+    if (error instanceof Error && /need a PO|has no price|not found/i.test(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("POST /api/price-inquiries/[id]/award error:", error);

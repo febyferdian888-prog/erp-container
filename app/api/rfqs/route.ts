@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
+import { thisYear } from "@/lib/due";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
       include: {
         customer: { select: { id: true, name: true } },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { number: "desc" }],
     });
 
     return NextResponse.json(rfqs);
@@ -68,11 +69,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No access to this company" }, { status: 403 });
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.rFQ.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const number = formatDocumentNumber("RFQ", year, count + 1);
+    const earlier = await prisma.rFQ.count({ where: { companyId, createdAt: { gte: new Date(`${thisYear()}-01-01T00:00:00+07:00`) } } });
+    const number = await nextNumber(prisma, "RFQ", companyId, { after: earlier });
 
     const rfq = await prisma.rFQ.create({
       data: {

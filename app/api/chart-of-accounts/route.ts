@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
 
     if (!companyId || !accountCode || !accountName || !accountType) {
       return NextResponse.json(
-        { error: "companyId, accountCode, accountName, and accountType are required" },
+        { error: "Enter the account code, name, and type." },
         { status: 400 }
       );
     }
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
       where: { companyId_accountCode: { companyId, accountCode } },
     });
     if (existing) {
-      return NextResponse.json({ error: "Account code already exists" }, { status: 400 });
+      return NextResponse.json({ error: `Account code ${accountCode} is already used${existing.deletedAt ? " by a deleted account" : `: ${existing.accountName}`}.` }, { status: 400 });
     }
 
     const account = await prisma.chartOfAccount.create({

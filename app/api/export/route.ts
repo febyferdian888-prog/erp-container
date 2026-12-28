@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
+import { todayInJakarta } from "@/lib/due";
 import { getAccess } from "@/lib/rbac";
 import { can } from "@/lib/rbac-shared";
 import { buildWorkbook, DATASETS, datasetByKey, type Sheet } from "@/lib/export";
+import { counted } from "@/lib/format";
 
 export const maxDuration = 60;
 
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest) {
         : null;
       return NextResponse.json({
         canBackup: isAdmin,
-        lastBackup: last ? { at: last.createdAt, by: last.user ? last.user.name || last.user.email : "Sistem" } : null,
+        lastBackup: last ? { at: last.createdAt, by: last.user ? last.user.name || last.user.email : "System" } : null,
         datasets: DATASETS.filter((d) => can(access.perms, [d.area], "view")).map((d) => ({ key: d.key, label: d.label, group: d.group, dated: d.dated })),
       });
     }
@@ -35,32 +37,32 @@ export async function GET(req: NextRequest) {
     const toRaw = url.searchParams.get("to") ? new Date(url.searchParams.get("to")!) : undefined;
     const ctx = { companyIds, from, to: toRaw ? new Date(toRaw.getTime() + 86400000) : undefined };
     if ((from && isNaN(from.getTime())) || (toRaw && isNaN(toRaw.getTime()))) {
-      return NextResponse.json({ error: "Tanggal tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid date" }, { status: 400 });
     }
 
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = todayInJakarta();
     let sheets: Sheet[] = [];
     let title = "";
     let filename = "";
 
     if (key === "all") {
-      if (!isAdmin) return NextResponse.json({ error: "Hanya Owner atau Admin yang dapat membuat backup lengkap" }, { status: 403 });
+      if (!isAdmin) return NextResponse.json({ error: "Only an Owner or Admin may download the full backup" }, { status: 403 });
       for (const d of DATASETS) sheets.push(...(await d.load({ companyIds })));
-      title = "Backup lengkap semua data";
+      title = "Full backup of all data";
       filename = `erp-mda-backup-${stamp}.xlsx`;
     } else {
       const d = datasetByKey(key);
-      if (!d) return NextResponse.json({ error: "Data tidak dikenal" }, { status: 400 });
-      if (!can(access.perms, [d.area], "view")) return NextResponse.json({ error: "Peran Anda tidak boleh mengekspor data ini" }, { status: 403 });
+      if (!d) return NextResponse.json({ error: "Unknown data" }, { status: 400 });
+      if (!can(access.perms, [d.area], "view")) return NextResponse.json({ error: "Your role may not export this data" }, { status: 403 });
       sheets = await d.load(ctx);
-      title = `Ekspor ${d.label}${from || toRaw ? ` (${url.searchParams.get("from") || "awal"} s.d. ${url.searchParams.get("to") || "sekarang"})` : ""}`;
+      title = `Export ${d.label}${from || toRaw ? ` (${url.searchParams.get("from") || "start"} s.d. ${url.searchParams.get("to") || "today"})` : ""}`;
       filename = `erp-mda-${d.key}-${stamp}.xlsx`;
     }
 
     const buffer = buildWorkbook(sheets, {
       title,
       by: access.name || access.email,
-      note: key === "all" ? "Berisi data bisnis saja. Isi file lampiran dan password pengguna tidak ikut diekspor." : undefined,
+      note: key === "all" ? "Business data only. Attachment contents and user passwords are not exported." : undefined,
     });
 
     await prisma.auditLog.create({
@@ -69,7 +71,7 @@ export async function GET(req: NextRequest) {
         entityType: "Export",
         entityId: key,
         action: "EXPORT",
-        description: `${title} · ${sheets.reduce((s, x) => s + x.rows.length, 0)} baris`,
+        description: `${title} · ${counted(sheets.reduce((s, x) => s + x.rows.length, 0), "row")}`,
       },
     });
 
@@ -83,6 +85,6 @@ export async function GET(req: NextRequest) {
     });
   } catch (error) {
     console.error("GET /api/export error:", error);
-    return NextResponse.json({ error: "Gagal membuat file ekspor" }, { status: 500 });
+    return NextResponse.json({ error: "The export file could not be created" }, { status: 500 });
   }
 }

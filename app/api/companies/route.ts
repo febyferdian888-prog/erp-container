@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
     });
 
     if (!user?.memberships.length) {
-      return NextResponse.json({ error: "No company access" }, { status: 403 });
+      return NextResponse.json({ error: "Your account is not linked to any company yet. Ask an admin to add it in Team & roles." }, { status: 403 });
     }
 
     const companies = user.memberships

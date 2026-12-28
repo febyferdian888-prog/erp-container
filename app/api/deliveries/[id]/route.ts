@@ -2,8 +2,9 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { applyDeliveryStock, reverseDeliveryStock, recalcSalesOrderStatus } from "@/lib/workflow";
+import { applyDeliveryStock, reverseDeliveryStock, recalcSalesOrderStatus, StockShortError } from "@/lib/workflow";
 import { guard } from "@/lib/rbac";
+import { itemsMissing } from "@/lib/items-sent";
 
 export async function GET(
   req: NextRequest,
@@ -57,6 +58,7 @@ export async function PUT(
     }
 
     const body = await req.json();
+    { const refused = itemsMissing(body); if (refused) return refused; }
     const { items, deliveryDate, invoiceId, warehouseId, ...rest } = body;
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -94,7 +96,7 @@ export async function PUT(
 
     return NextResponse.json(updated);
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Insufficient stock")) {
+    if (error instanceof StockShortError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("PUT /api/deliveries/[id] error:", error);

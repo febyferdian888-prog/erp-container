@@ -1,28 +1,18 @@
-type Tone = "neutral" | "info" | "warning" | "success" | "danger";
+import { STATUS, statusInfo, type StatusInfo, type StatusKind, type Tone } from "@/lib/status";
 
-const KEYWORD_TONE: Array<[RegExp, Tone]> = [
-  [/^draft$/, "neutral"],
-  [/reject|cancel|expired|overdue|void|fail/, "danger"],
-  [/partial|review|revision|rework/, "warning"],
-  [/accept|approve|paid|receiv|deliver|complet|closed|invoiced|passed|signed/, "success"],
-  [/sent|pending|transit|submit|open|confirm/, "info"],
-];
-
-/** One tone mapping shared by every document status in the app, so a page never invents its own color scheme. */
-export function statusTone(status: string): Tone {
-  const s = status.toLowerCase();
-  for (const [pattern, tone] of KEYWORD_TONE) if (pattern.test(s)) return tone;
-  return "neutral";
+export function Badge({ tone = "neutral", children, title }: { tone?: Tone; children: React.ReactNode; title?: string }) {
+  return <span className="badge" data-tone={tone} title={title}>{children}</span>;
 }
 
-export function StatusBadge({ status, label }: { status: string; label?: string }) {
-  const tone = statusTone(status);
-  return (
-    <span
-      className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide"
-      style={{ background: `var(--status-${tone}-bg)`, color: `var(--status-${tone}-fg)` }}
-    >
-      {label ?? status.replace(/_/g, " ")}
-    </span>
-  );
+function anyKind(status: string): StatusInfo {
+  for (const table of Object.values(STATUS)) {
+    const found = (table as Record<string, StatusInfo>)[status];
+    if (found) return found;
+  }
+  return { label: status.replace(/_/g, " "), tone: "neutral" };
+}
+
+export function StatusBadge({ kind, status, label }: { kind?: StatusKind; status: string; label?: string }) {
+  const info = kind ? statusInfo(kind, status) : anyKind(status);
+  return <Badge tone={info.tone}>{label ?? info.label}</Badge>;
 }

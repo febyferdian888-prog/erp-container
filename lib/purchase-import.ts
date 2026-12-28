@@ -163,10 +163,10 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
     const errors: string[] = [];
     const warnings: string[] = [];
     const vendorName = first.vendor.trim();
-    if (!vendorName) errors.push("Vendor kosong");
+    if (!vendorName) errors.push("Vendor missing");
 
     const date = grows.find((g) => g.date)?.date ?? null;
-    if (!date) errors.push(first.dateRaw ? `Tanggal tidak terbaca: "${first.dateRaw}"` : "Tanggal kosong");
+    if (!date) errors.push(first.dateRaw ? `Date could not be read: "${first.dateRaw}"` : "Date missing");
 
     const ppn = grows.find((g) => g.ppn !== null)?.ppn ?? opt.defaultPpn;
     const divisor = opt.pricesIncludePpn ? 1 + ppn / 100 : 1;
@@ -174,13 +174,13 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
     const items: PreviewItem[] = [];
     for (const g of grows) {
       const rowErr: string[] = [];
-      if (!g.description.trim() && !g.partNumber.trim()) rowErr.push("deskripsi/nomor part kosong");
-      if (g.qty === null || g.qty <= 0) rowErr.push("qty tidak valid");
+      if (!g.description.trim() && !g.partNumber.trim()) rowErr.push("description/part number missing");
+      if (g.qty === null || g.qty <= 0) rowErr.push("invalid quantity");
       let unitPrice = g.unitPrice;
       if (unitPrice === null && g.amount !== null && g.qty && g.qty > 0) unitPrice = g.amount / g.qty;
-      if (unitPrice === null || unitPrice < 0) rowErr.push("harga kosong");
+      if (unitPrice === null || unitPrice < 0) rowErr.push("price missing");
       if (rowErr.length) {
-        errors.push(`Baris ${g.row}: ${rowErr.join(", ")}`);
+        errors.push(`Row ${g.row}: ${rowErr.join(", ")}`);
         continue;
       }
       const price = r2(unitPrice! / divisor);
@@ -192,12 +192,12 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
       for (const ref of refs) {
         const hit = soByRef.get(ref.toLowerCase()) ?? (refs.length === 1 ? soByRef.get(refText.toLowerCase()) : undefined);
         if (hit && !foundSos.includes(hit)) foundSos.push(hit);
-        else if (!hit) warnings.push(`Baris ${g.row}: referensi "${ref}" tidak cocok dengan Sales Order mana pun`);
+        else if (!hit) warnings.push(`Row ${g.row}: reference "${ref}" matches no Sales Order`);
       }
       const so = foundSos[0];
       const extraSos = foundSos.slice(1).map((x) => x.soNumber);
       if (extraSos.length) {
-        warnings.push(`Baris ${g.row}: dibeli untuk ${foundSos.length} SO (${foundSos.map((x) => x.soNumber).join(" / ")}); tercatat ke ${so.soNumber}, SO lain ditulis di catatan item`);
+        warnings.push(`Row ${g.row}: bought for ${foundSos.length} SOs (${foundSos.map((x) => x.soNumber).join(" / ")}); recorded on ${so.soNumber}, the others are written in the item note`);
       }
 
       const soCandidates: PartCandidate[] = foundSos.flatMap((x) =>
@@ -211,7 +211,7 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
       }
       const useCanonical = applyPartSync && partMatch.canonical && partMatch.canonical !== g.partNumber.trim();
       const finalPart = useCanonical ? partMatch.canonical! : g.partNumber.trim();
-      if (useCanonical) warnings.push(`Baris ${g.row}: part "${g.partNumber.trim()}" disamakan dengan "${finalPart}" (${partMatch.source === "so" ? "sesuai invoice/SO" : "sesuai master sparepart"})`);
+      if (useCanonical) warnings.push(`Row ${g.row}: part "${g.partNumber.trim()}" matched to "${finalPart}" (${partMatch.source === "so" ? "as on the invoice/SO" : "as in the product list"})`);
       items.push({
         row: g.row,
         partNumber: finalPart,
@@ -226,12 +226,12 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
         soRef: g.soRef.trim(),
         soId: so?.id ?? null,
         soNumber: so?.soNumber ?? null,
-        notes: [g.notes.trim(), extraSos.length ? `Juga untuk SO: ${extraSos.join(" / ")}` : "", useCanonical ? `Part rekap asli: ${g.partNumber.trim()}` : ""].filter(Boolean).join(" | "),
+        notes: [g.notes.trim(), extraSos.length ? `Also for SO: ${extraSos.join(" / ")}` : "", useCanonical ? `Original part in summary: ${g.partNumber.trim()}` : ""].filter(Boolean).join(" | "),
       });
     }
 
     const invoiceNo = first.invoiceNo.trim();
-    if (!invoiceNo) warnings.push("Tanpa nomor invoice vendor: dikelompokkan per vendor dan tanggal");
+    if (!invoiceNo) warnings.push("No vendor invoice number: grouped by vendor and date");
 
     const total = r2(items.reduce((s, i) => s + i.subtotal, 0));
     const tax = r2((total * ppn) / 100);
@@ -246,13 +246,13 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
     const supplier = supplierByNorm.get(normName(vendorName));
     if (status === "ok" && supplier && invoiceNo && existingKey.has(`${supplier.id}|${invoiceNo.toLowerCase()}`)) {
       status = "duplicate";
-      warnings.push("Invoice vendor ini sudah pernah diinput, akan dilewati");
+      warnings.push("This vendor invoice was already entered and will be skipped");
     }
     if (status === "ok" && supplier && !invoiceNo && date) {
       const same = existingBills.find(
         (b) => b.supplierId === supplier.id && b.billDate.toISOString().slice(0, 10) === date && Math.abs(Number(b.totalAmount) - total) < 1
       );
-      if (same) warnings.push(`Mirip dengan ${same.billNumber} (vendor, tanggal, dan nilai sama). Cek supaya tidak ganda`);
+      if (same) warnings.push(`Similar to ${same.billNumber} (same vendor, date, and value). Check it to avoid a duplicate`);
     }
 
     bills.push({
@@ -286,3 +286,6 @@ export async function analyzePurchaseImport(companyId: string, rows: ImportRow[]
     },
   };
 }
+
+/** What the check found, as the import page reads it. */
+export type ImportPreview = Awaited<ReturnType<typeof analyzePurchaseImport>>;

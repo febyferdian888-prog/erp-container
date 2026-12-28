@@ -1,15 +1,6 @@
 import { prisma } from "@/lib/db";
-
-export async function nextInquiryNumber(companyId: string, year: number) {
-  const prefix = `PH-${year}-`;
-  const last = await prisma.priceInquiry.findFirst({
-    where: { companyId, number: { startsWith: prefix } },
-    orderBy: { number: "desc" },
-    select: { number: true },
-  });
-  const seq = last ? parseInt(last.number.slice(prefix.length), 10) || 0 : 0;
-  return `${prefix}${String(seq + 1).padStart(4, "0")}`;
-}
+import { nextNumber } from "@/lib/document-number";
+import { normPart } from "@/lib/part-match";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -19,27 +10,18 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
     where: { id: inquiryId },
     include: { items: { include: { quotes: true }, orderBy: { lineNumber: "asc" } } },
   });
-  if (!inquiry || inquiry.deletedAt) throw new Error("Permintaan harga tidak ditemukan");
+  if (!inquiry || inquiry.deletedAt) throw new Error("Price inquiry not found");
 
   const pending = inquiry.items.filter((i) => i.awardedSupplierId && !i.poId);
-  if (!pending.length) throw new Error("Belum ada item terpilih yang perlu dibuatkan PO");
+  if (!pending.length) throw new Error("No chosen items need a PO.");
 
   const bySupplier = new Map<string, typeof pending>();
   for (const item of pending) {
     const quote = item.quotes.find((q) => q.supplierId === item.awardedSupplierId);
-    if (!quote) throw new Error(`Item "${item.description}" belum punya harga dari vendor yang dipilih`);
+    if (!quote) throw new Error(`${item.description} has no price from the chosen vendor.`);
     if (!bySupplier.has(item.awardedSupplierId!)) bySupplier.set(item.awardedSupplierId!, []);
     bySupplier.get(item.awardedSupplierId!)!.push(item);
   }
-
-  const year = new Date().getUTCFullYear();
-  const prefix = `PO-${year}-`;
-  const last = await prisma.purchaseOrder.findFirst({
-    where: { companyId: inquiry.companyId, poNumber: { startsWith: prefix } },
-    orderBy: { poNumber: "desc" },
-    select: { poNumber: true },
-  });
-  let seq = last ? parseInt(last.poNumber.slice(prefix.length), 10) || 0 : 0;
 
   const soItemIds = pending.map((i) => i.soItemId).filter((v): v is string => !!v);
   const soItemRows = soItemIds.length
@@ -47,27 +29,27 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
     : [];
   const soOfItem = new Map(soItemRows.map((r) => [r.id, r.soId]));
 
-  const products = await prisma.product.findMany({ where: { companyId: inquiry.companyId }, select: { id: true, sku: true } });
-  const productBySku = new Map(products.map((p) => [p.sku.trim().toLowerCase(), p.id]));
+  const products = await prisma.product.findMany({ where: { companyId: inquiry.companyId, deletedAt: null }, select: { id: true, sku: true } });
+  const productBySku = new Map(products.map((p) => [normPart(p.sku), p.id]));
 
   const created: { id: string; poNumber: string; supplierId: string; total: number; lines: number }[] = [];
   for (const [supplierId, items] of bySupplier) {
-    seq++;
-    const poNumber = `${prefix}${String(seq).padStart(4, "0")}`;
+    const poNumber = await nextNumber(prisma, "PO", inquiry.companyId);
     const lines = items.map((item, idx) => {
       const price = Number(item.quotes.find((q) => q.supplierId === supplierId)!.unitPrice);
+      const productId = item.partNumber ? productBySku.get(normPart(item.partNumber)) ?? null : null;
       return {
         item,
         data: {
           lineNumber: idx + 1,
-          productId: item.partNumber ? productBySku.get(item.partNumber.trim().toLowerCase()) ?? null : null,
+          productId,
           soItemId: item.soItemId && soOfItem.has(item.soItemId) ? item.soItemId : null,
           description: item.description,
           quantity: item.quantity,
           unit: item.unit,
           unitPrice: price,
           subtotal: r2(Number(item.quantity) * price),
-          notes: item.partNumber ? `Part: ${item.partNumber}` : null,
+          notes: item.partNumber && !productId ? `Part: ${item.partNumber}` : null,
         },
       };
     });
@@ -82,7 +64,7 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
         poNumber,
         poDate: new Date(),
         status: "draft",
-        notes: `Dari permintaan harga ${inquiry.number}`,
+        notes: `From price inquiry ${inquiry.number}`,
         createdBy: userEmail,
         items: { create: lines.map((l) => l.data) },
       },

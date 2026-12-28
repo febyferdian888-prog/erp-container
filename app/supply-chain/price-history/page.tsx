@@ -1,108 +1,88 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
-import { DashboardLayout } from "@/components/dashboard-layout";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Search } from "lucide-react";
+import { TableSkeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/state";
+import { WorkPage } from "@/components/work";
+import { jumlah, rupiah, tanggal } from "@/lib/format";
+import { useLast, useRecords } from "@/lib/records";
 
-interface VendorPrice { supplierId: string; supplierName: string; last: number; lastDate: string; lastRef: string; min: number; max: number; avg: number; count: number }
-interface Group { key: string; partNumber: string; description: string; vendors: VendorPrice[] }
+interface Vendor { supplierId: string; supplierName: string; last: number; lastDate: string; lastRef: string; min: number; max: number; avg: number; count: number }
+interface Item { key: string; partNumber: string; description: string; vendors: Vendor[] }
 
-const idr = (n: number) =>
-  new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
-const th = "px-4 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-slate-400";
-const thr = th.replace("text-left", "text-right");
-const td = "px-4 py-2 text-sm text-slate-700";
-const tdr = `${td} text-right tabular-nums`;
+const SHORTEST = 2;
+const PAUSE_MS = 300;
 
 export default function PriceHistoryPage() {
-  const { status } = useSession();
-  const router = useRouter();
-  const [q, setQ] = useState("");
-  const [groups, setGroups] = useState<Group[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const asked = useSearchParams().get("q") ?? "";
+  const pathname = usePathname();
+  const [typed, setTyped] = useState(asked);
+  const [q, setQ] = useState(asked.trim());
+  const ready = q.length >= SHORTEST;
+  const { data, error, reload } = useRecords<{ groups: Item[] }>(ready ? `/api/price-history?q=${encodeURIComponent(q)}` : null);
+  const items = useLast(data)?.groups;
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/auth/login");
-  }, [status, router]);
-
-  useEffect(() => {
-    if (q.trim().length < 2) {
-      setGroups(null);
-      return;
-    }
-    const t = setTimeout(async () => {
-      setBusy(true);
-      setError(null);
-      const res = await fetch(`/api/price-history?q=${encodeURIComponent(q.trim())}`);
-      if (res.ok) setGroups((await res.json()).groups);
-      else setError("Gagal memuat riwayat harga");
-      setBusy(false);
-    }, 350);
-    return () => clearTimeout(t);
-  }, [q]);
+    const timer = setTimeout(() => {
+      const next = typed.trim();
+      setQ(next);
+      window.history.replaceState(null, "", next ? `${pathname}?q=${encodeURIComponent(next)}` : pathname);
+    }, PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [typed, pathname]);
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
-        <div>
-          <Link href="/supply-chain/price-inquiries" className="text-sm text-slate-500 hover:text-slate-900">← Perbandingan harga vendor</Link>
-          <h1 className="mt-2 text-3xl font-bold text-slate-900">Riwayat harga beli</h1>
-          <p className="mt-1 text-slate-600">Harga yang pernah dibayar ke tiap vendor, dari bill dan PO. Harga sebelum PPN.</p>
-        </div>
+    <WorkPage title="Purchase price history" sub="Prices each vendor has given, taken from bills and Purchase Orders. All prices before PPN.">
+      <label className="panel-search seek">
+        <Search aria-hidden="true" />
+        <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type a part number or item name" aria-label="Search part number or item name" autoComplete="off" spellCheck={false} autoFocus />
+      </label>
 
-        <input
-          autoFocus
-          className="h-11 w-full max-w-xl border border-slate-300 bg-white px-3 text-sm"
-          placeholder="Ketik nomor part atau nama barang (min. 2 huruf)"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        {error && <div className="border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
-        {busy && <p className="text-sm text-slate-400">Mencari…</p>}
-
-        {groups && groups.length === 0 && !busy && (
-          <p className="text-sm text-slate-500">Tidak ada riwayat pembelian untuk &ldquo;{q}&rdquo;. Riwayat terbentuk dari bill vendor dan PO yang sudah diinput.</p>
-        )}
-
-        {groups?.map((g) => {
-          const cheapest = g.vendors[0];
-          return (
-            <section key={g.key} className="border border-slate-200 bg-white">
-              <div className="border-b border-slate-200 px-5 py-3">
-                <p className="text-sm font-medium text-slate-900">{g.description}</p>
-                <p className="font-mono text-xs text-slate-400">{g.partNumber || "tanpa nomor part"}</p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-slate-200">
-                      <th className={th}>Vendor</th><th className={thr}>Harga terakhir</th><th className={th}>Tanggal</th><th className={th}>Dokumen</th>
-                      <th className={thr}>Terendah</th><th className={thr}>Tertinggi</th><th className={thr}>Rata-rata</th><th className={thr}>Kali beli</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.vendors.map((v) => (
-                      <tr key={v.supplierId} className="border-b border-slate-100">
-                        <td className={td}>{v.supplierName}{v === cheapest && g.vendors.length > 1 && <span className="ml-2 text-xs text-emerald-700">termurah</span>}</td>
-                        <td className={`${tdr} font-semibold`}>{idr(v.last)}</td>
-                        <td className={td}>{new Date(v.lastDate + "T00:00:00").toLocaleDateString("id-ID")}</td>
-                        <td className={`${td} font-mono text-xs`}>{v.lastRef}</td>
-                        <td className={tdr}>{idr(v.min)}</td>
-                        <td className={tdr}>{idr(v.max)}</td>
-                        <td className={tdr}>{idr(v.avg)}</td>
-                        <td className={tdr}>{v.count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          );
-        })}
+      <div className="mt-4" aria-live="polite" aria-busy={ready && !data && !error}>
+        {!ready && <EmptyState title="Which item do you want to compare?" text="Type at least two letters of a part number or item name. The vendor with the lowest latest price is listed first." />}
+        {ready && error && !data && <ErrorState text={error} onRetry={reload} />}
+        {ready && !error && !items && <section className="panel"><TableSkeleton rows={5} cols={5} /></section>}
+        {ready && data?.groups.length === 0 && <EmptyState title="Never purchased" text={`No bill or Purchase Order contains "${q}". Try part of the part number or one word of the item name.`} />}
+        {ready && !error && items?.map((item) => <PricePanel key={item.key} item={item} />)}
       </div>
-    </DashboardLayout>
+    </WorkPage>
+  );
+}
+
+function PricePanel({ item }: { item: Item }) {
+  return (
+    <section className="panel" aria-label={item.description}>
+      <div className="panel-head">
+        <div className="min-w-0">
+          <h2 className="panel-title">{item.description}</h2>
+          <p className="panel-note">{item.partNumber || "No part number"}</p>
+        </div>
+      </div>
+      <div className="lines-wrap flush">
+        <table className="lines">
+          <thead>
+            <tr>
+              <th scope="col">Vendor</th><th scope="col" className="num">Latest price</th><th scope="col">From document</th>
+              <th scope="col" className="num">Lowest</th><th scope="col" className="num">Highest</th><th scope="col" className="num">Average</th><th scope="col" className="num">Times bought</th>
+            </tr>
+          </thead>
+          <tbody>
+            {item.vendors.map((v, i) => (
+              <tr key={v.supplierId}>
+                <td data-label="Vendor"><p className="cell strong">{v.supplierName}{i === 0 && item.vendors.length > 1 && <span className="badge ml-2" data-tone="success">Cheapest</span>}</p></td>
+                <td data-label="Latest price" className="num"><p className="cell strong">{rupiah(v.last)}</p></td>
+                <td data-label="From document"><p className="cell">{v.lastRef}, {tanggal(v.lastDate)}</p></td>
+                <td data-label="Lowest" className="num"><p className="cell">{rupiah(v.min)}</p></td>
+                <td data-label="Highest" className="num"><p className="cell">{rupiah(v.max)}</p></td>
+                <td data-label="Average" className="num"><p className="cell">{rupiah(v.avg)}</p></td>
+                <td data-label="Times bought" className="num"><p className="cell">{jumlah(v.count)}</p></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

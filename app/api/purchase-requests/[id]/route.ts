@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { withPartNumbers } from "@/lib/part-registry";
 import { guard } from "@/lib/rbac";
 
 export async function GET(
@@ -29,7 +30,7 @@ export async function GET(
       return NextResponse.json({ error: "Purchase request not found" }, { status: 404 });
     }
 
-    return NextResponse.json(purchaseRequest);
+    return NextResponse.json({ ...purchaseRequest, items: await withPartNumbers(prisma, purchaseRequest.items) });
   } catch (error) {
     console.error("GET /api/purchase-requests/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -60,10 +61,6 @@ export async function PUT(
       items,
     } = body;
 
-    if (items) {
-      await prisma.purchaseRequestItem.deleteMany({ where: { prId: id } });
-    }
-
     const purchaseRequest = await prisma.purchaseRequest.update({
       where: { id },
       data: {
@@ -77,6 +74,7 @@ export async function PUT(
         ...(items
           ? {
               items: {
+                deleteMany: {},
                 create: items.map((item: any, index: number) => ({
                   productId: item.productId || null,
                   lineNumber: index + 1,

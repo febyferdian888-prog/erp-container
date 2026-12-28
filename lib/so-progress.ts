@@ -1,5 +1,6 @@
 import { loadSoCoverage } from "./so-procurement";
 import type { Prisma } from "@prisma/client";
+import { counted } from "@/lib/format";
 
 export type SoProgressTone = "slate" | "indigo" | "amber" | "blue" | "green" | "red";
 
@@ -22,35 +23,35 @@ export interface SoProgressFacts {
 }
 
 export function deriveSoProgress(f: SoProgressFacts): SoProgress {
-  if (f.status === "cancelled") return { key: "cancelled", label: "Dibatalkan", tone: "red" };
+  if (f.status === "cancelled") return { key: "cancelled", label: "Cancelled", tone: "red" };
 
   // Closed by hand (e.g. non-PKP customer, no delivery note or invoice on record).
-  if (f.status === "invoiced" && !f.hasInvoice && !f.hasDelivery) return { key: "done", label: "Selesai (ditutup manual)", tone: "green" };
+  if (f.status === "invoiced" && !f.hasInvoice && !f.hasDelivery) return { key: "done", label: "Complete (closed manually)", tone: "green" };
 
   const fullyDelivered = f.hasDelivery && f.deliveredQty >= f.orderedQty;
 
-  if (f.hasInvoice && fullyDelivered) return { key: "done", label: "Selesai", tone: "green" };
-  if (f.hasInvoice && f.deliveryDebt) return { key: "delivery_debt", label: "Hutang kirim (sudah di-invoice)", tone: "amber" };
-  if (f.hasInvoice) return { key: "waiting_delivery", label: "Waiting delivery", tone: "amber" };
-  if (f.hasDelivery && f.deliveryDebt && !fullyDelivered) return { key: "delivery_debt", label: "Hutang kirim", tone: "amber" };
+  if (f.hasInvoice && fullyDelivered) return { key: "done", label: "Completed", tone: "green" };
+  if (f.hasInvoice && f.deliveryDebt) return { key: "delivery_debt", label: "Back order (already invoiced)", tone: "amber" };
+  if (f.hasInvoice) return { key: "waiting_delivery", label: "Awaiting delivery", tone: "amber" };
+  if (f.hasDelivery && f.deliveryDebt && !fullyDelivered) return { key: "delivery_debt", label: "Back order", tone: "amber" };
   if (f.hasDelivery) {
     return fullyDelivered
-      ? { key: "waiting_invoice", label: "Menunggu invoice", tone: "blue" }
-      : { key: "partial_delivery", label: "Kirim sebagian", tone: "amber" };
+      ? { key: "waiting_invoice", label: "Awaiting invoice", tone: "blue" }
+      : { key: "partial_delivery", label: "Partly shipped", tone: "amber" };
   }
 
   if (f.poStatuses.length > 0 && (f.uncoveredItems ?? 0) > 0) {
-    return { key: "partial_purchasing", label: `Pengadaan sebagian (${f.uncoveredItems} item belum di-PO)`, tone: "amber" };
+    return { key: "partial_purchasing", label: `Partly purchased (${counted(f.uncoveredItems ?? 0, "item")} without a PO)`, tone: "amber" };
   }
   if (f.poStatuses.length > 0) {
     const receivedAll = f.poStatuses.every((s) => s === "received" || s === "invoiced");
     const receivedAny = f.poStatuses.some((s) => s === "received" || s === "partial_received" || s === "invoiced");
-    if (receivedAll) return { key: "ready_to_ship", label: "Barang siap kirim", tone: "indigo" };
-    if (receivedAny) return { key: "partial_received", label: "Barang datang sebagian", tone: "indigo" };
-    return { key: "waiting_vendor", label: "Menunggu barang vendor", tone: "indigo" };
+    if (receivedAll) return { key: "ready_to_ship", label: "Goods ready to ship", tone: "indigo" };
+    if (receivedAny) return { key: "partial_received", label: "Goods partly arrived", tone: "indigo" };
+    return { key: "waiting_vendor", label: "Awaiting vendor goods", tone: "indigo" };
   }
-  if (f.procurementSkipped) return { key: "ready_to_ship", label: "Siap kirim (dari stok)", tone: "indigo" };
-  return { key: "needs_purchasing", label: "Perlu diproses purchasing", tone: "slate" };
+  if (f.procurementSkipped) return { key: "ready_to_ship", label: "Ready to ship (from stock)", tone: "indigo" };
+  return { key: "needs_purchasing", label: "Needs purchasing", tone: "slate" };
 }
 
 type Db = Prisma.TransactionClient | import("@prisma/client").PrismaClient;

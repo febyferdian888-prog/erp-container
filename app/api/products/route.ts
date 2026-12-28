@@ -54,14 +54,14 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { companyId, sku, name, description, unitId, categoryId, standardPrice, itemType } = body;
+    const { companyId, sku, name, description, unitId, categoryId, standardPrice, itemType, brand, classification, interchange } = body;
 
     const existing = await prisma.product.findUnique({
       where: { companyId_sku: { companyId, sku } },
     });
 
     if (existing) {
-      return NextResponse.json({ error: "SKU already exists" }, { status: 400 });
+      return NextResponse.json({ error: existing.deletedAt ? `Part number ${sku} was used by a deleted product. Use another number.` : `Part number ${sku} is already registered as ${existing.name}.` }, { status: 400 });
     }
 
     const product = await prisma.product.create({
@@ -74,6 +74,9 @@ export async function POST(req: NextRequest) {
         categoryId,
         standardPrice: parseFloat(standardPrice) || 0,
         itemType: itemType === "service" ? "service" : "goods",
+        brand: brand || null,
+        classification: classification || null,
+        interchange: interchange || null,
         isActive: true,
       },
       include: { unit: true, category: true },

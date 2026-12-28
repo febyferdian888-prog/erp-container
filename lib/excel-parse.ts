@@ -5,23 +5,23 @@ export type FieldKey =
   | "amount" | "ppn" | "pph" | "dueDate" | "soNumber" | "soRef" | "paidDate" | "paidAmount" | "notes";
 
 export const FIELDS: { key: FieldKey; label: string; required?: boolean; hint?: string; synonyms: string[] }[] = [
-  { key: "date", label: "Tanggal", required: true, synonyms: ["tanggal invoice", "tgl invoice", "tanggal pembelian", "tanggal beli", "tanggal", "tgl", "date"] },
+  { key: "date", label: "Date", required: true, synonyms: ["tanggal invoice", "tgl invoice", "tanggal pembelian", "tanggal beli", "tanggal", "tgl", "date"] },
   { key: "vendor", label: "Vendor", required: true, synonyms: ["nama vendor", "nama supplier", "vendor", "supplier", "pemasok", "toko"] },
-  { key: "invoiceNo", label: "No. invoice vendor", hint: "Nomor faktur/nota dari vendor", synonyms: ["no invoice vendor", "no. invoice", "nomor invoice", "no invoice", "no faktur", "nomor faktur", "no nota", "nomor nota", "invoice", "faktur", "nota"] },
-  { key: "partNumber", label: "Nomor part", synonyms: ["part number", "part no", "no part", "nomor part", "kode barang", "sku", "kode", "part"] },
-  { key: "description", label: "Deskripsi barang", required: true, synonyms: ["deskripsi", "description", "nama barang", "nama item", "barang", "item", "uraian"] },
+  { key: "invoiceNo", label: "Vendor invoice no.", hint: "Invoice number from the vendor", synonyms: ["vendor invoice no.", "vendor invoice no", "no invoice vendor", "no. invoice", "nomor invoice", "no invoice", "no faktur", "nomor faktur", "no nota", "nomor nota", "invoice", "faktur", "nota"] },
+  { key: "partNumber", label: "Part number", synonyms: ["part number", "part no", "no part", "nomor part", "kode barang", "sku", "kode", "part"] },
+  { key: "description", label: "Item description", required: true, synonyms: ["item description", "item name", "deskripsi", "description", "nama barang", "nama item", "barang", "item", "uraian"] },
   { key: "qty", label: "Qty", required: true, synonyms: ["qty", "quantity", "kuantitas", "jumlah barang", "jumlah", "kuantiti"] },
-  { key: "unit", label: "Satuan", synonyms: ["satuan", "uom", "unit"] },
-  { key: "unitPrice", label: "Harga satuan", synonyms: ["harga satuan", "harga beli", "unit price", "harga/unit", "harga"] },
-  { key: "amount", label: "Total baris", hint: "Dipakai bila tidak ada harga satuan", synonyms: ["total harga", "jumlah harga", "subtotal", "sub total", "amount", "total"] },
+  { key: "unit", label: "Unit", synonyms: ["satuan", "uom", "unit"] },
+  { key: "unitPrice", label: "Unit price", synonyms: ["harga satuan", "harga beli", "unit price", "harga/unit", "harga"] },
+  { key: "amount", label: "Line total", hint: "Used when there is no unit price", synonyms: ["line total", "total harga", "jumlah harga", "subtotal", "sub total", "amount", "total"] },
   { key: "ppn", label: "PPN (%)", synonyms: ["ppn %", "ppn (%)", "ppn"] },
-  { key: "pph", label: "PPh 23 dipotong (Rp)", hint: "Nominal yang kita potong dari vendor, per bill", synonyms: ["pph 23", "pph23", "pph", "potongan pph"] },
-  { key: "dueDate", label: "Jatuh tempo", synonyms: ["jatuh tempo", "due date", "tempo"] },
-  { key: "soNumber", label: "No. Sales Order", hint: "SO yang dipenuhi barang ini. Beberapa SO dipisah tanda /", synonyms: ["no. sales order", "no sales order", "nomor sales order", "sales order", "no. so", "no so", "nomor so", "untuk so"] },
-  { key: "soRef", label: "Referensi penjualan", hint: "No. PO customer (dipakai bila kolom No. Sales Order kosong)", synonyms: ["no po customer", "po customer", "nomor po customer", "customer po", "referensi", "po no", "no po"] },
-  { key: "paidDate", label: "Tanggal bayar", synonyms: ["tanggal bayar", "tgl bayar", "paid date", "tanggal pembayaran", "tgl transfer", "tanggal transfer"] },
-  { key: "paidAmount", label: "Jumlah dibayar", synonyms: ["jumlah dibayar", "jumlah bayar", "dibayar", "paid amount", "nominal bayar"] },
-  { key: "notes", label: "Catatan", synonyms: ["catatan", "notes", "remark", "keterangan"] },
+  { key: "pph", label: "PPh 23 withheld (Rp)", hint: "Amount we withhold from the vendor, per bill", synonyms: ["pph 23 withheld (rp)", "pph 23", "pph23", "pph", "potongan pph"] },
+  { key: "dueDate", label: "Due date", synonyms: ["jatuh tempo", "due date", "tempo"] },
+  { key: "soNumber", label: "Sales Order no.", hint: "SO that this item fulfils. Separate several SOs with /", synonyms: ["sales order no.", "sales order no", "no. sales order", "no sales order", "nomor sales order", "sales order", "no. so", "no so", "nomor so", "untuk so"] },
+  { key: "soRef", label: "Sales reference", hint: "Customer PO number, used when the Sales Order No. column is empty", synonyms: ["sales reference", "customer po no.", "customer po no", "no po customer", "po customer", "nomor po customer", "customer po", "referensi", "po no", "no po"] },
+  { key: "paidDate", label: "Payment date", synonyms: ["payment date", "tanggal bayar", "tgl bayar", "paid date", "tanggal pembayaran", "tgl transfer", "tanggal transfer"] },
+  { key: "paidAmount", label: "Amount paid", synonyms: ["amount paid", "jumlah dibayar", "jumlah bayar", "dibayar", "paid amount", "nominal bayar"] },
+  { key: "notes", label: "Note", synonyms: ["note", "catatan", "notes", "remark", "keterangan"] },
 ];
 
 export type Mapping = Partial<Record<FieldKey, number>>;

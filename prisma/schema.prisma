@@ -1067,7 +1067,7 @@ model Invoice {
   pphProofNumber String? // bukti potong received from the customer
   pphProofDate  DateTime?
   notes         String?
-  taxInvoiceNumber String? // nomor faktur pajak keluaran, digits only (16 digits under Coretax)
+  taxInvoiceNumber String? // nomor faktur pajak keluaran, digits only (17 digits under Coretax, 16 before)
   taxInvoiceDate   DateTime?
   taxInvoiceCheckedBy String? // finance who checked the faktur pajak against the invoice
   taxInvoiceCheckedAt DateTime?

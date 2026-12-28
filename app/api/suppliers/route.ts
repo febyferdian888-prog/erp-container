@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (existing) {
-      return NextResponse.json({ error: "Supplier code already exists" }, { status: 400 });
+      return NextResponse.json({ error: `Vendor code ${code} is already used: ${existing.name}.` }, { status: 400 });
     }
 
     const supplier = await prisma.supplier.create({

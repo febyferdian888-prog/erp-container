@@ -1,7 +1,17 @@
 import { prisma } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { getAccess, guard } from "@/lib/rbac";
-import { nextInquiryNumber } from "@/lib/price-inquiry";
+import { nextNumber } from "@/lib/document-number";
+
+interface NewItem {
+  partNumber?: string;
+  soItemId?: string | null;
+  description: string;
+  quantity: number;
+  unit?: string;
+  awardedSupplierId?: string | null;
+  quotes?: Record<string, { unitPrice: number | null; leadTimeDays?: number | null; notes?: string | null } | null>;
+}
 
 export async function GET() {
   try {
@@ -16,7 +26,7 @@ export async function GET() {
         vendors: { select: { supplierId: true } },
         items: { select: { id: true, poId: true, awardedSupplierId: true, quotes: { select: { supplierId: true } } } },
       },
-      orderBy: { inquiryDate: "desc" },
+      orderBy: [{ inquiryDate: "desc" }, { number: "desc" }],
     });
 
     return NextResponse.json(
@@ -45,12 +55,13 @@ export async function POST(req: NextRequest) {
 
     const member = await prisma.userMembership.findFirst({ where: { userId: access!.userId, companyId, isActive: true } });
     if (!member) return NextResponse.json({ error: "No access" }, { status: 403 });
-    if (!title?.trim() || !inquiryDate) return NextResponse.json({ error: "Judul dan tanggal wajib diisi" }, { status: 400 });
+    if (!title?.trim() || !inquiryDate) return NextResponse.json({ error: "The title and date are required" }, { status: 400 });
     const cleanItems = (items || []).filter((i: { description?: string; quantity?: number }) => i.description?.trim() && Number(i.quantity) > 0);
-    if (!cleanItems.length) return NextResponse.json({ error: "Isi minimal satu item dengan qty" }, { status: 400 });
+    if (!cleanItems.length) return NextResponse.json({ error: "Enter at least one item and its quantity." }, { status: 400 });
 
+    const vendors = [...new Set<string>(vendorIds || [])];
     const date = new Date(inquiryDate);
-    const number = await nextInquiryNumber(companyId, date.getUTCFullYear());
+    const number = await nextNumber(prisma, "PH", companyId, { year: date.getUTCFullYear() });
     const created = await prisma.priceInquiry.create({
       data: {
         companyId,
@@ -61,15 +72,21 @@ export async function POST(req: NextRequest) {
         soId: soId || null,
         notes: notes || null,
         createdBy: access!.email,
-        vendors: { create: [...new Set<string>(vendorIds || [])].map((supplierId) => ({ supplierId })) },
+        vendors: { create: vendors.map((supplierId) => ({ supplierId })) },
         items: {
-          create: cleanItems.map((i: { partNumber?: string; description: string; quantity: number; unit?: string }, idx: number) => ({
-            lineNumber: idx + 1,
-            partNumber: i.partNumber?.trim() || null,
-            description: i.description.trim(),
-            quantity: Number(i.quantity),
-            unit: i.unit?.trim() || null,
-          })),
+          create: cleanItems.map((i: NewItem, idx: number) => {
+            const quotes = Object.entries(i.quotes ?? {}).filter(([supplierId, q]) => vendors.includes(supplierId) && Number(q?.unitPrice) > 0);
+            return {
+              lineNumber: idx + 1,
+              partNumber: i.partNumber?.trim() || null,
+              soItemId: i.soItemId || null,
+              description: i.description.trim(),
+              quantity: Number(i.quantity),
+              unit: i.unit?.trim() || null,
+              awardedSupplierId: quotes.some(([supplierId]) => supplierId === i.awardedSupplierId) ? i.awardedSupplierId : null,
+              quotes: { create: quotes.map(([supplierId, q]) => ({ supplierId, unitPrice: Number(q!.unitPrice), leadTimeDays: q!.leadTimeDays ?? null, notes: q!.notes?.trim() || null })) },
+            };
+          }),
         },
       },
     });

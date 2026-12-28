@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { formatDocumentNumber, currentYearRange } from "./document-number";
+import { nextNumber } from "./document-number";
 
 type Tx = Prisma.TransactionClient;
 
@@ -46,24 +46,20 @@ export async function ensureAutoGoodsReceipt(tx: Tx, poId: string, actorEmail: s
   if (!outstanding.length) return;
 
   const warehouse = await tx.warehouse.findFirst({
-    where: { companyId: po.companyId, OR: [{ code: "WH-01" }, { name: { contains: "Utama" } }] },
+    where: { companyId: po.companyId, OR: [{ code: "WH-01" }, { name: { contains: "Main" } }, { name: { contains: "Utama" } }] },
   });
-
-  const { year, start, end } = currentYearRange();
-  const count = await tx.goodsReceipt.count({ where: { companyId: po.companyId, createdAt: { gte: start, lt: end } } });
-  const receiptNumber = formatDocumentNumber("GR", year, count + 1);
 
   await tx.goodsReceipt.create({
     data: {
       companyId: po.companyId,
       poId: po.id,
       warehouseId: warehouse?.id ?? null,
-      receiptNumber,
+      receiptNumber: await nextNumber(tx, "GR", po.companyId),
       receiptDate: new Date(),
       status: "draft",
       stockApplied: false,
       autoCreated: true,
-      notes: "Dibuat otomatis saat PO dikirim/dikonfirmasi ke vendor — qty masih sesuai pesanan, menunggu SCM cek qty aktual saat barang tiba.",
+      notes: "Created automatically when the PO was sent to the vendor. The quantities still match the order, so check the actual quantities when the goods arrive.",
       createdBy: actorEmail,
       items: {
         create: outstanding.map((item) => ({
@@ -128,7 +124,7 @@ export async function applyGoodsReceiptToStock(
             quantity: qty,
             type: "IN",
             reason: "Goods receipt",
-            notes: `Received against ${gr.receiptNumber}`,
+            notes: `From receipt ${gr.receiptNumber}`,
             createdBy: actorEmail,
           },
         });

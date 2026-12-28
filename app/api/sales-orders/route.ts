@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
 import { findUnregisteredParts, unregisteredMessage } from "@/lib/part-registry";
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
         quotation: { select: { id: true, number: true } },
         items: true,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { soNumber: "desc" }],
     });
 
     const progress = await loadSoProgress(prisma, salesOrders.map((o) => o.id));
@@ -88,11 +88,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.salesOrder.count({
-      where: { companyId, createdAt: { gte: start, lt: end } },
-    });
-    const soNumber = formatDocumentNumber("SO", year, count + 1);
+    const soNumber = await nextNumber(prisma, "SO", companyId);
 
     const salesOrder = await prisma.salesOrder.create({
       data: {

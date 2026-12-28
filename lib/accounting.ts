@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { nextNumber } from "@/lib/document-number";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -19,25 +20,25 @@ export const ACCOUNT = {
 } as const;
 
 export const DEFAULT_ACCOUNTS: { code: string; name: string; type: string }[] = [
-  { code: "1000", name: "Kas", type: "Asset" },
+  { code: "1000", name: "Cash", type: "Asset" },
   { code: "1100", name: "Bank", type: "Asset" },
-  { code: "1200", name: "Piutang Usaha", type: "Asset" },
-  { code: "1300", name: "Persediaan", type: "Asset" },
-  { code: "1400", name: "PPN Masukan", type: "Asset" },
-  { code: "1410", name: "Pajak Dibayar Dimuka (PPh)", type: "Asset" },
-  { code: "2000", name: "Utang Usaha", type: "Liability" },
-  { code: "2100", name: "PPN Keluaran", type: "Liability" },
-  { code: "2110", name: "Utang PPh 23", type: "Liability" },
-  { code: "2200", name: "Utang Lain-lain", type: "Liability" },
-  { code: "3000", name: "Modal Disetor", type: "Equity" },
-  { code: "3100", name: "Laba Ditahan", type: "Equity" },
-  { code: "4000", name: "Pendapatan Penjualan", type: "Revenue" },
-  { code: "4100", name: "Pendapatan Lain-lain", type: "Revenue" },
-  { code: "5000", name: "Pembelian / Harga Pokok Penjualan", type: "Expense" },
-  { code: "6000", name: "Beban Gaji", type: "Expense" },
-  { code: "6100", name: "Beban Reimbursement", type: "Expense" },
-  { code: "6200", name: "Beban Operasional", type: "Expense" },
-  { code: "6900", name: "Beban Lain-lain", type: "Expense" },
+  { code: "1200", name: "Accounts Receivable", type: "Asset" },
+  { code: "1300", name: "Inventory", type: "Asset" },
+  { code: "1400", name: "Input PPN", type: "Asset" },
+  { code: "1410", name: "Prepaid Tax (PPh)", type: "Asset" },
+  { code: "2000", name: "Accounts Payable", type: "Liability" },
+  { code: "2100", name: "Output PPN", type: "Liability" },
+  { code: "2110", name: "PPh 23 Payable", type: "Liability" },
+  { code: "2200", name: "Other Payables", type: "Liability" },
+  { code: "3000", name: "Paid-in Capital", type: "Equity" },
+  { code: "3100", name: "Retained Earnings", type: "Equity" },
+  { code: "4000", name: "Sales Revenue", type: "Revenue" },
+  { code: "4100", name: "Other Income", type: "Revenue" },
+  { code: "5000", name: "Purchases / Cost of Goods Sold", type: "Expense" },
+  { code: "6000", name: "Salary Expense", type: "Expense" },
+  { code: "6100", name: "Reimbursement Expense", type: "Expense" },
+  { code: "6200", name: "Operating Expense", type: "Expense" },
+  { code: "6900", name: "Other Expense", type: "Expense" },
 ];
 
 const seeded = new Set<string>();
@@ -66,17 +67,6 @@ interface Draft {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-async function nextEntryNumber(db: Db, companyId: string, year: number) {
-  const prefix = `JE-${year}-`;
-  const last = await db.journalEntry.findFirst({
-    where: { companyId, entryNumber: { startsWith: prefix } },
-    orderBy: { entryNumber: "desc" },
-    select: { entryNumber: true },
-  });
-  const seq = last ? parseInt(last.entryNumber.slice(prefix.length), 10) || 0 : 0;
-  return `${prefix}${String(seq + 1).padStart(4, "0")}`;
-}
-
 async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise<Draft | null> {
   if (sourceType === "Invoice") {
     const inv = await db.invoice.findUnique({ where: { id: sourceId } });
@@ -86,11 +76,11 @@ async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise
     if (grand <= 0) return null;
     const pph = Math.min(Number(inv.pphAmount), grand);
     const lines: Line[] = [
-      { accountCode: ACCOUNT.AR, description: `Piutang ${inv.invoiceNumber}`, debit: r2(grand - pph), credit: 0 },
-      { accountCode: ACCOUNT.REVENUE, description: `Penjualan ${inv.invoiceNumber}`, debit: 0, credit: r2(grand - tax) },
+      { accountCode: ACCOUNT.AR, description: `Receivable ${inv.invoiceNumber}`, debit: r2(grand - pph), credit: 0 },
+      { accountCode: ACCOUNT.REVENUE, description: `Sales ${inv.invoiceNumber}`, debit: 0, credit: r2(grand - tax) },
     ];
-    if (tax > 0) lines.push({ accountCode: ACCOUNT.PPN_OUT, description: `PPN keluaran ${inv.invoiceNumber}`, debit: 0, credit: tax });
-    if (pph > 0) lines.splice(1, 0, { accountCode: ACCOUNT.PPH_PREPAID, description: `PPh 23 dipotong customer ${inv.invoiceNumber}`, debit: pph, credit: 0 });
+    if (tax > 0) lines.push({ accountCode: ACCOUNT.PPN_OUT, description: `Output PPN ${inv.invoiceNumber}`, debit: 0, credit: tax });
+    if (pph > 0) lines.splice(1, 0, { accountCode: ACCOUNT.PPH_PREPAID, description: `PPh 23 withheld by customer ${inv.invoiceNumber}`, debit: pph, credit: 0 });
     return { companyId: inv.companyId, date: inv.invoiceDate, description: `Invoice ${inv.invoiceNumber}`, lines };
   }
 
@@ -102,11 +92,11 @@ async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise
     if (grand <= 0) return null;
     const pph = Math.min(Number(bill.pphAmount), grand);
     const lines: Line[] = [
-      { accountCode: ACCOUNT.PURCHASES, description: `Pembelian ${bill.billNumber}`, debit: r2(grand - tax), credit: 0 },
-      { accountCode: ACCOUNT.AP, description: `Utang ${bill.billNumber}`, debit: 0, credit: r2(grand - pph) },
+      { accountCode: ACCOUNT.PURCHASES, description: `Purchase ${bill.billNumber}`, debit: r2(grand - tax), credit: 0 },
+      { accountCode: ACCOUNT.AP, description: `Payable ${bill.billNumber}`, debit: 0, credit: r2(grand - pph) },
     ];
-    if (pph > 0) lines.push({ accountCode: ACCOUNT.PPH_PAYABLE, description: `PPh 23 dipotong dari vendor ${bill.billNumber}`, debit: 0, credit: pph });
-    if (tax > 0) lines.splice(1, 0, { accountCode: ACCOUNT.PPN_IN, description: `PPN masukan ${bill.billNumber}`, debit: tax, credit: 0 });
+    if (pph > 0) lines.push({ accountCode: ACCOUNT.PPH_PAYABLE, description: `PPh 23 withheld from vendor ${bill.billNumber}`, debit: 0, credit: pph });
+    if (tax > 0) lines.splice(1, 0, { accountCode: ACCOUNT.PPN_IN, description: `Input PPN ${bill.billNumber}`, debit: tax, credit: 0 });
     return { companyId: bill.companyId, date: bill.billDate, description: `Bill ${bill.billNumber}`, lines };
   }
 
@@ -117,10 +107,10 @@ async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise
     return {
       companyId: bill.companyId,
       date: bill.pphRemittedAt,
-      description: `Setor PPh 23 ${bill.billNumber}`,
+      description: `PPh 23 remittance ${bill.billNumber}`,
       lines: [
-        { accountCode: ACCOUNT.PPH_PAYABLE, description: `Setor PPh 23 ${bill.billNumber}`, debit: pph, credit: 0 },
-        { accountCode: ACCOUNT.BANK, description: `Setor PPh 23 ${bill.billNumber}`, debit: 0, credit: pph },
+        { accountCode: ACCOUNT.PPH_PAYABLE, description: `PPh 23 remittance ${bill.billNumber}`, debit: pph, credit: 0 },
+        { accountCode: ACCOUNT.BANK, description: `PPh 23 remittance ${bill.billNumber}`, debit: 0, credit: pph },
       ],
     };
   }
@@ -134,7 +124,7 @@ async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise
       return {
         companyId: pay.companyId,
         date: pay.paymentDate,
-        description: `Pembayaran vendor ${pay.paymentNumber}`,
+        description: `Vendor payment ${pay.paymentNumber}`,
         lines: [
           { accountCode: ACCOUNT.AP, description: pay.paymentNumber, debit: amount, credit: 0 },
           { accountCode: cash, description: pay.paymentNumber, debit: 0, credit: amount },
@@ -144,7 +134,7 @@ async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise
     return {
       companyId: pay.companyId,
       date: pay.paymentDate,
-      description: `Penerimaan ${pay.paymentNumber}`,
+      description: `Receipt ${pay.paymentNumber}`,
       lines: [
         { accountCode: cash, description: pay.paymentNumber, debit: amount, credit: 0 },
         { accountCode: ACCOUNT.AR, description: pay.paymentNumber, debit: 0, credit: amount },
@@ -176,6 +166,19 @@ const same = (a: { accountCode: string; description: string | null; debitAmount:
 
 // Keeps the system-generated journal for one source document in step with the document.
 export async function syncJournal(db: Db, sourceType: string, sourceId: string) {
+  // Two documents saved at the same moment can pick the same journal number; the later one takes the next.
+  for (let tries = 1; ; tries++) {
+    try {
+      return await writeJournal(db, sourceType, sourceId);
+    } catch (err) {
+      const taken = (err as { code?: string } | null)?.code === "P2002";
+      // Inside a transaction the failed insert has already ended it, so only a plain client can try again.
+      if (!taken || !("$transaction" in db) || tries === 8) throw err;
+    }
+  }
+}
+
+async function writeJournal(db: Db, sourceType: string, sourceId: string) {
   const draft = await buildDraft(db, sourceType, sourceId);
   const existing = await db.journalEntry.findFirst({
     where: { sourceType, sourceId },
@@ -206,7 +209,7 @@ export async function syncJournal(db: Db, sourceType: string, sourceId: string) 
   await db.journalEntry.create({
     data: {
       companyId: draft.companyId,
-      entryNumber: await nextEntryNumber(db, draft.companyId, draft.date.getFullYear()),
+      entryNumber: await nextNumber(db, "JE", draft.companyId, { year: draft.date.getUTCFullYear() }),
       entryDate: draft.date,
       description: draft.description,
       status: "posted",

@@ -55,7 +55,7 @@ const styles = StyleSheet.create({
 
 function formatDate(d?: string | null): string {
   if (!d) return "-";
-  return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+  return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 const CONDITION_LABEL: Record<string, string> = { good: "Good", defect: "Defect", partial: "Partial" };
@@ -111,7 +111,7 @@ export function GoodsReceiptPdfDocument({ data }: { data: GoodsReceiptPdfData })
             ))}
           </View>
           <View>
-            <Text style={styles.title}>BERITA ACARA PENERIMAAN BARANG</Text>
+            <Text style={styles.title}>GOODS RECEIPT REPORT</Text>
             <Text style={styles.number}>No. {data.receiptNumber}</Text>
           </View>
         </View>
@@ -119,15 +119,15 @@ export function GoodsReceiptPdfDocument({ data }: { data: GoodsReceiptPdfData })
         <View style={styles.metaGrid}>
           <View style={styles.metaCol}>
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Tanggal Terima</Text>
+              <Text style={styles.metaLabel}>Date Received</Text>
               <Text style={styles.metaValue}>{formatDate(data.receiptDate)}</Text>
             </View>
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>No. PO</Text>
+              <Text style={styles.metaLabel}>PO No.</Text>
               <Text style={styles.metaValue}>{data.poNumber}</Text>
             </View>
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Gudang</Text>
+              <Text style={styles.metaLabel}>Warehouse</Text>
               <Text style={styles.metaValue}>{data.warehouseName || "-"}</Text>
             </View>
           </View>
@@ -137,11 +137,11 @@ export function GoodsReceiptPdfDocument({ data }: { data: GoodsReceiptPdfData })
               <Text style={styles.metaValue}>{data.supplier.name}</Text>
             </View>
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Status QC</Text>
+              <Text style={styles.metaLabel}>QC Status</Text>
               <Text style={styles.metaValue}>{data.status.toUpperCase()}</Text>
             </View>
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Diperiksa oleh</Text>
+              <Text style={styles.metaLabel}>Inspected by</Text>
               <Text style={styles.metaValue}>{data.inspectedByName || "-"}</Text>
             </View>
           </View>
@@ -150,11 +150,11 @@ export function GoodsReceiptPdfDocument({ data }: { data: GoodsReceiptPdfData })
         <View style={styles.table}>
           <View style={styles.tHead}>
             <Text style={[styles.cNo, styles.thText]}>No</Text>
-            <Text style={[styles.cDesc, styles.thText]}>Deskripsi</Text>
-            <Text style={[styles.cQty, styles.thText]}>Qty Diterima</Text>
-            <Text style={[styles.cUnit, styles.thText]}>Satuan</Text>
-            <Text style={[styles.cCond, styles.thText]}>Kondisi</Text>
-            <Text style={[styles.cNotes, styles.thText]}>Catatan</Text>
+            <Text style={[styles.cDesc, styles.thText]}>Description</Text>
+            <Text style={[styles.cQty, styles.thText]}>Qty Received</Text>
+            <Text style={[styles.cUnit, styles.thText]}>Unit</Text>
+            <Text style={[styles.cCond, styles.thText]}>Condition</Text>
+            <Text style={[styles.cNotes, styles.thText]}>Notes</Text>
           </View>
           {data.items.map((item, i) => (
             <View key={i} style={styles.tRow}>
@@ -172,30 +172,30 @@ export function GoodsReceiptPdfDocument({ data }: { data: GoodsReceiptPdfData })
 
         {data.notes ? (
           <View style={styles.qcBox}>
-            <Text style={styles.qcTitle}>Catatan Penerimaan</Text>
+            <Text style={styles.qcTitle}>Receipt Notes</Text>
             <Text style={styles.qcText}>{data.notes}</Text>
           </View>
         ) : null}
 
         {data.claim ? (
           <View style={styles.claimBox}>
-            <Text style={styles.claimTitle}>Klaim Vendor {data.claim.claimNumber} — {data.claim.status.toUpperCase()}</Text>
-            <Text style={styles.qcText}>{data.claim.reason || "Ditemukan item dengan kondisi defect/partial pada penerimaan ini."}</Text>
+            <Text style={styles.claimTitle}>Vendor Claims {data.claim.claimNumber}, {data.claim.status.toUpperCase()}</Text>
+            <Text style={styles.qcText}>{data.claim.reason || "Items in defect/partial condition were found in this receipt."}</Text>
           </View>
         ) : null}
 
         <View style={styles.signRow}>
           <View style={styles.signCol}>
-            <Text style={styles.signLabel}>Diterima oleh</Text>
-            <Text style={styles.signRole}>Gudang / Penerima</Text>
+            <Text style={styles.signLabel}>Received by</Text>
+            <Text style={styles.signRole}>Warehouse / Recipient</Text>
           </View>
           <View style={styles.signCol}>
-            <Text style={styles.signLabel}>Diperiksa oleh (QC)</Text>
+            <Text style={styles.signLabel}>Inspected by (QC)</Text>
             {data.inspectedByName ? <Text style={styles.signName}>{data.inspectedByName}</Text> : null}
             <Text style={styles.signRole}>QC Inspector</Text>
           </View>
           <View style={styles.signCol}>
-            <Text style={styles.signLabel}>Mengetahui</Text>
+            <Text style={styles.signLabel}>Acknowledged by</Text>
             <Text style={styles.signRole}>Purchasing</Text>
           </View>
         </View>

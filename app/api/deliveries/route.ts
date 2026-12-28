@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { formatMdaDeliveryNumber, nextDeliverySequence } from "@/lib/document-number";
-import { applyDeliveryStock, recalcSalesOrderStatus } from "@/lib/workflow";
+import { applyDeliveryStock, recalcSalesOrderStatus, StockShortError } from "@/lib/workflow";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
         customer: { select: { name: true } },
         salesOrder: { select: { soNumber: true, poNumber: true } },
       },
-      orderBy: { deliveryDate: "desc" },
+      orderBy: [{ deliveryDate: "desc" }, { deliveryNumber: "desc" }],
     });
 
     return NextResponse.json(deliveries);
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
         select: { deliveryNumber: true },
       });
       if (dup) {
-        return NextResponse.json({ error: `Sales order ini sudah punya surat jalan ${dup.deliveryNumber}. Batalkan atau hapus dulu bila ingin membuat ulang.` }, { status: 400 });
+        return NextResponse.json({ error: `This Sales Order already has delivery order ${dup.deliveryNumber}. Cancel or delete it first if you want to create it again.` }, { status: 400 });
       }
     }
 
@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(delivery, { status: 201 });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Insufficient stock")) {
+    if (error instanceof StockShortError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("POST /api/deliveries error:", error);

@@ -50,7 +50,7 @@ export async function PUT(
     const existing = await prisma.journalEntry.findUnique({ where: { id } });
     if (existing?.status === "posted" && status !== "reversed") {
       return NextResponse.json(
-        { error: "Posted journal entries can only be reversed, not edited" },
+        { error: "Posted journals cannot be edited, only reversed." },
         { status: 400 }
       );
     }
@@ -60,11 +60,10 @@ export async function PUT(
       const totalCredit = lines.reduce((sum: number, l: any) => sum + Number(l.creditAmount || 0), 0);
       if (Math.round(totalDebit * 100) !== Math.round(totalCredit * 100)) {
         return NextResponse.json(
-          { error: `Journal entry is not balanced: debit ${totalDebit} vs credit ${totalCredit}` },
+          { error: `The journal does not balance: debit ${totalDebit.toLocaleString("id-ID")}, credit ${totalCredit.toLocaleString("id-ID")}.` },
           { status: 400 }
         );
       }
-      await prisma.journalLine.deleteMany({ where: { journalId: id } });
     }
 
     const entry = await prisma.journalEntry.update({
@@ -77,6 +76,7 @@ export async function PUT(
         ...(lines
           ? {
               lines: {
+                deleteMany: {},
                 create: lines.map((l: any) => ({
                   accountCode: l.accountCode,
                   description: l.description,
@@ -111,7 +111,7 @@ export async function DELETE(
     const { id } = await params;
     const existing = await prisma.journalEntry.findUnique({ where: { id } });
     if (existing?.status === "posted") {
-      return NextResponse.json({ error: "Cannot delete a posted journal entry. Reverse it instead." }, { status: 400 });
+      return NextResponse.json({ error: "Posted journals cannot be deleted. Reverse it first from its journal page." }, { status: 400 });
     }
 
     await prisma.journalLine.deleteMany({ where: { journalId: id } });

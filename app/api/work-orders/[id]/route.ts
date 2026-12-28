@@ -24,7 +24,7 @@ export async function GET(
     });
 
     if (!workOrder) {
-      return NextResponse.json({ error: "Work order not found" }, { status: 404 });
+      return NextResponse.json({ error: "Work order not found. It may have been deleted." }, { status: 404 });
     }
 
     return NextResponse.json(workOrder);
@@ -33,6 +33,9 @@ export async function GET(
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
+
+// A date that is not in the request stays as it is; an empty one is cleared.
+const dateOrKeep = (value: string | null | undefined) => (value === undefined ? undefined : value ? new Date(value) : null);
 
 export async function PUT(
   req: NextRequest,
@@ -55,9 +58,9 @@ export async function PUT(
         title,
         description,
         status,
-        startDate: startDate ? new Date(startDate) : null,
-        targetEndDate: targetEndDate ? new Date(targetEndDate) : null,
-        actualEndDate: actualEndDate ? new Date(actualEndDate) : null,
+        startDate: dateOrKeep(startDate),
+        targetEndDate: dateOrKeep(targetEndDate),
+        actualEndDate: dateOrKeep(actualEndDate),
         notes,
       },
       include: { project: { select: { projectNumber: true, projectName: true } } },

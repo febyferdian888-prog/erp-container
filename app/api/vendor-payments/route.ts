@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcBillStatus } from "@/lib/workflow";
 import { syncJournal } from "@/lib/accounting";
-import { formatDocumentNumber, currentYearRange } from "@/lib/document-number";
+import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 import { isPayableByMatch, refreshBillMatch } from "@/lib/three-way-match";
 import { referenceCompanyId, userHasCompanyAccess } from "@/lib/company-access";
@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
         supplierId: { not: null },
       },
       include: { supplier: { select: { name: true, code: true } } },
-      orderBy: { paymentDate: "desc" },
+      orderBy: [{ paymentDate: "desc" }, { paymentNumber: "desc" }],
     });
 
     return NextResponse.json(payments);
@@ -84,35 +84,31 @@ export async function POST(req: NextRequest) {
 
     const amountNum = Number(amount);
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      return NextResponse.json({ error: "Jumlah pembayaran harus lebih dari 0" }, { status: 400 });
+      return NextResponse.json({ error: "The payment amount must be greater than 0" }, { status: 400 });
     }
     if (Number.isNaN(new Date(paymentDate).getTime())) {
-      return NextResponse.json({ error: "Tanggal pembayaran tidak valid" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid payment date" }, { status: 400 });
     }
     if (referenceId) {
       const bill = await prisma.bill.findFirst({ where: { id: referenceId, deletedAt: null } });
       if (!bill || bill.supplierId !== supplierId) {
-        return NextResponse.json({ error: "Bill bukan milik vendor yang dipilih" }, { status: 400 });
+        return NextResponse.json({ error: "This bill does not belong to the chosen vendor" }, { status: 400 });
       }
       if (bill.status === "draft" || bill.status === "cancelled") {
-        return NextResponse.json({ error: "Bill ini belum dicatat masuk atau sudah dibatalkan, belum bisa dibayar" }, { status: 400 });
+        return NextResponse.json({ error: "This bill has not been recorded as received or has been cancelled, so it cannot be paid yet" }, { status: 400 });
       }
       // 3-way match: PO, goods receipt and the vendor's invoice must agree, or Finance signs off on the difference.
       const live = await refreshBillMatch(prisma, bill.id);
       if (!isPayableByMatch(bill, live)) {
-        return NextResponse.json({ error: `Tagihan belum lolos 3-way match: ${live?.note}. Selesaikan selisihnya atau setujui pengecualian di daftar tugas Finance.`, code: "match_blocked" }, { status: 409 });
+        return NextResponse.json({ error: `The bill has not passed the 3-way match: ${live?.note}. Resolve the difference or approve the exception in the Finance task list.`, code: "match_blocked" }, { status: 409 });
       }
       const outstanding = Number(bill.grandTotal) - Number(bill.paidAmount);
       if (amountNum > outstanding + 0.5) {
-        return NextResponse.json({ error: "Jumlah melebihi sisa tagihan bill ini (" + Math.max(Math.round(outstanding), 0).toLocaleString("id-ID") + ")" }, { status: 400 });
+        return NextResponse.json({ error: "The amount exceeds this bill's balance (" + Math.max(Math.round(outstanding), 0).toLocaleString("id-ID") + ")" }, { status: 400 });
       }
     }
 
-    const { year, start, end } = currentYearRange();
-    const count = await prisma.payment.count({
-      where: { companyId, createdAt: { gte: start, lt: end }, supplierId: { not: null } },
-    });
-    const paymentNumber = formatDocumentNumber("BP", year, count + 1);
+    const paymentNumber = await nextNumber(prisma, "BP", companyId);
 
     const payment = await prisma.$transaction(async (tx) => {
       const created = await tx.payment.create({

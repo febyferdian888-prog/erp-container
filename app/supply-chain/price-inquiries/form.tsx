@@ -1,502 +1,376 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
-import { Attachments } from "@/components/attachments";
+import { Ban, X } from "lucide-react";
+import { OrderPicker, SupplierPicker } from "@/components/pickers";
+import { Field, Lines, Loaded, RecordPage, Section, type LineColumn } from "@/components/record";
+import { LineText, lineTrouble, newGoods, quantityColumn, renames, times, unitColumn, type Goods } from "@/components/record/goods";
+import { bookOf, PartField, type Part } from "@/components/record/part-field";
+import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
+import { Badge } from "@/components/ui/status-badge";
+import { ask } from "@/lib/dialog";
+import { counted, isoDate, jumlah, nominal, rupiah, tanggal } from "@/lib/format";
+import { normPart } from "@/lib/part-match";
+import type { VendorPrice } from "@/lib/price-history";
+import { request, useChoices, useRecords } from "@/lib/records";
+import { REMOVAL } from "@/lib/removal";
+import type { CoverageItem } from "@/lib/so-procurement";
+import { toast } from "@/lib/toast";
+import { useRecordForm } from "@/lib/use-record-form";
 
-interface Supplier { id: string; code: string; name: string }
-interface SoOption { id: string; soNumber: string; poNumber: string; customer: { name: string }; items: { partNumber: string | null; description: string; quantity: string; unit: string | null }[] }
-interface Product { sku: string; standardPrice: string | number }
-interface VendorPrice { supplierId: string; supplierName: string; last: number; lastDate: string; lastRef: string; min: number; max: number; avg: number; count: number }
-interface Quote { price: string; lead: string }
-interface Item {
-  key: string;
-  id?: string;
-  partNumber: string;
-  description: string;
-  quantity: string;
-  unit: string;
-  awarded: string;
-  quotes: Record<string, Quote>;
-  poId?: string | null;
-  poNumber?: string | null;
-  soNumber?: string | null;
+interface Inquiry {
+  id: string;
+  companyId: string;
+  number: string;
+  title: string;
+  inquiryDate: string;
+  neededDate: string | null;
+  soId: string | null;
+  salesOrder: { soNumber: string } | null;
+  status: string;
+  notes: string | null;
+  vendors: { supplierId: string; supplier: { name: string } }[];
+  items: {
+    id: string;
+    soItemId: string | null;
+    soNumber: string | null;
+    partNumber: string | null;
+    description: string;
+    quantity: number;
+    unit: string | null;
+    awardedSupplierId: string | null;
+    poId: string | null;
+    poNumber: string | null;
+    quotes: Record<string, { unitPrice: number; leadTimeDays: number | null; notes: string | null }>;
+  }[];
 }
-interface CreatedPo { id: string; poNumber: string; supplierName: string; total: number; lines: number }
 
-const STATUS = [
-  { value: "draft", label: "Draft" },
-  { value: "open", label: "Menunggu penawaran" },
-  { value: "awarded", label: "Vendor dipilih" },
-  { value: "closed", label: "Selesai" },
-  { value: "cancelled", label: "Dibatalkan" },
-];
+interface Quote {
+  /** 0 while the vendor has not answered. */
+  price: number;
+  lead: string;
+  notes: string | null;
+}
 
-const idr = (n: number) =>
-  new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
-const dt = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("id-ID");
-const num = (s: string) => {
-  const n = parseFloat(s);
-  return isFinite(n) ? n : null;
-};
-let keySeq = 0;
-const newKey = () => `k${++keySeq}`;
-const blankItem = (): Item => ({ key: newKey(), partNumber: "", description: "", quantity: "1", unit: "pcs", awarded: "", quotes: {} });
+interface Line extends Goods {
+  id?: string;
+  soItemId: string | null;
+  soNumber: string | null;
+  awarded: string;
+  poId: string | null;
+  poNumber: string | null;
+  quotes: Record<string, Quote>;
+}
 
-const field = "h-9 w-full border border-slate-300 bg-white px-2 text-sm";
-const th = "px-2 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-slate-400";
-const btn = "border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
-const btnPrimary = "bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50";
+interface Vendor {
+  id: string;
+  name: string;
+}
 
-export function PriceInquiryForm({ inquiryId, companyId }: { inquiryId?: string; companyId: string }) {
-  const router = useRouter();
-  const { status } = useSession();
-  const [loading, setLoading] = useState(!!inquiryId);
-  const [saving, setSaving] = useState(false);
-  const [ordering, setOrdering] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+interface Need {
+  soNumber: string;
+  customer: { name: string };
+  items: CoverageItem[];
+}
 
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [salesOrders, setSalesOrders] = useState<SoOption[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [number, setNumber] = useState("");
-  const [form, setForm] = useState({ title: "", inquiryDate: new Date().toISOString().slice(0, 10), neededDate: "", soId: "", status: "draft", notes: "" });
-  const [vendorIds, setVendorIds] = useState<string[]>([]);
-  const [items, setItems] = useState<Item[]>([blankItem()]);
-  const [history, setHistory] = useState<Record<string, VendorPrice[]>>({}); // item key -> vendor prices
-  const [createdPos, setCreatedPos] = useState<CreatedPo[]>([]);
+const blank = (): Line => ({ ...newGoods, soItemId: null, soNumber: null, awarded: "", poId: null, poNumber: null, quotes: {} });
+const priceFrom = (line: Line, vendor: string) => line.quotes[vendor]?.price ?? 0;
+const offersOf = (line: Line, vendors: Vendor[]) => vendors.map((v) => priceFrom(line, v.id)).filter((p) => p > 0);
+const lowestOf = (line: Line, vendors: Vendor[]) => Math.min(...offersOf(line, vendors));
+const above = (price: number, low: number) => `+${jumlah(Math.round(((price - low) / low) * 100))}%`;
 
-  const isNew = !inquiryId;
+/** Where the cheapest offer sits against the price kept on the product. */
+function against(low: number, standard: number) {
+  const gap = Math.round(((low - standard) / standard) * 100);
+  return gap ? `${jumlah(Math.abs(gap))}% ${gap < 0 ? "below it" : "above it"}` : "equal to it";
+}
 
-  const load = useCallback(async () => {
-    if (!inquiryId) return;
-    const res = await fetch(`/api/price-inquiries/${inquiryId}`);
-    if (!res.ok) return router.push("/supply-chain/price-inquiries");
-    const d = await res.json();
-    setNumber(d.number);
-    setForm({
-      title: d.title,
-      inquiryDate: d.inquiryDate.slice(0, 10),
-      neededDate: d.neededDate ? d.neededDate.slice(0, 10) : "",
-      soId: d.soId || "",
-      status: d.status,
-      notes: d.notes || "",
-    });
-    setVendorIds(d.vendors.map((v: { supplierId: string }) => v.supplierId));
-    setItems(
-      d.items.map((i: { soNumber?: string | null; id: string; partNumber: string | null; description: string; quantity: number; unit: string | null; awardedSupplierId: string | null; poId: string | null; poNumber: string | null; quotes: Record<string, { unitPrice: number; leadTimeDays: number | null }> }) => ({
-        key: newKey(),
-        id: i.id,
-        partNumber: i.partNumber || "",
-        description: i.description,
-        quantity: String(i.quantity),
-        unit: i.unit || "",
-        awarded: i.awardedSupplierId || "",
-        poId: i.poId,
-        poNumber: i.poNumber,
-        soNumber: i.soNumber ?? null,
-        quotes: Object.fromEntries(Object.entries(i.quotes).map(([s, q]) => [s, { price: String(q.unitPrice), lead: q.leadTimeDays === null ? "" : String(q.leadTimeDays) }])),
-      }))
-    );
-    setLoading(false);
-  }, [inquiryId, router]);
+export function PriceInquiryForm({ id }: { id?: string }) {
+  const record = useRecords<Inquiry>(id ? `/api/price-inquiries/${id}` : null);
+  return <Loaded of={[record]}>{() => <Sheet record={record.data} />}</Loaded>;
+}
 
-  useEffect(() => {
-    if (status !== "authenticated") return;
-    fetch("/api/suppliers").then((r) => (r.ok ? r.json() : [])).then(setSuppliers).catch(() => {});
-    fetch("/api/sales-orders").then((r) => (r.ok ? r.json() : [])).then(setSalesOrders).catch(() => {});
-    fetch("/api/products").then((r) => (r.ok ? r.json() : [])).then(setProducts).catch(() => {});
-    load();
-  }, [status, load]);
-
-  const refreshHistory = useCallback(async (list: Item[]) => {
-    const withPart = list.filter((i) => i.partNumber.trim());
-    if (!withPart.length) return setHistory({});
-    const res = await fetch("/api/price-history", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items: withPart.map((i) => ({ partNumber: i.partNumber, description: i.description })) }),
-    });
-    if (!res.ok) return;
-    const d: { history: VendorPrice[][] } = await res.json();
-    setHistory(Object.fromEntries(withPart.map((i, idx) => [i.key, d.history[idx]])));
-  }, []);
-
-  useEffect(() => {
-    if (!loading && items.length) refreshHistory(items);
-    // only when the inquiry finishes loading; later refreshes are manual
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
-
-  const vendors = useMemo(() => vendorIds.map((id) => suppliers.find((s) => s.id === id)).filter(Boolean) as Supplier[], [vendorIds, suppliers]);
-  const sellPrice = useMemo(() => new Map(products.map((p) => [p.sku.trim().toLowerCase(), Number(p.standardPrice)])), [products]);
-
-  const setItem = (key: string, patch: Partial<Item>) => setItems((prev) => prev.map((i) => (i.key === key ? { ...i, ...patch } : i)));
-  const setQuote = (key: string, supplierId: string, patch: Partial<Quote>) =>
-    setItems((prev) => prev.map((i) => (i.key === key ? { ...i, quotes: { ...i.quotes, [supplierId]: { ...({ price: "", lead: "" } as Quote), ...i.quotes[supplierId], ...patch } } } : i)));
-
-  const priceOf = (i: Item, s: string) => {
-    const p = num(i.quotes[s]?.price ?? "");
-    return p !== null && p >= 0 && (i.quotes[s]?.price ?? "") !== "" ? p : null;
-  };
-  const lowest = (i: Item) => {
-    const ps = vendorIds.map((s) => priceOf(i, s)).filter((p): p is number => p !== null);
-    return ps.length ? Math.min(...ps) : null;
-  };
-
-  const totals = useMemo(() => {
-    const per = vendors.map((v) => {
-      let total = 0;
-      let quoted = 0;
-      for (const i of items) {
-        const p = priceOf(i, v.id);
-        if (p !== null) {
-          total += p * (num(i.quantity) ?? 0);
-          quoted++;
-        }
-      }
-      return { id: v.id, total, quoted, complete: items.length > 0 && quoted === items.filter((x) => x.description.trim()).length };
-    });
-    let split = 0;
-    let splitCount = 0;
-    const splitVendors = new Set<string>();
-    for (const i of items) {
-      const low = lowest(i);
-      if (low === null) continue;
-      split += low * (num(i.quantity) ?? 0);
-      splitCount++;
-      const winner = vendorIds.find((s) => priceOf(i, s) === low);
-      if (winner) splitVendors.add(winner);
-    }
-    const complete = per.filter((p) => p.complete).sort((a, b) => a.total - b.total);
-    const awardedTotal = items.reduce((s, i) => {
-      const p = i.awarded ? priceOf(i, i.awarded) : null;
-      return p === null ? s : s + p * (num(i.quantity) ?? 0);
-    }, 0);
-    return { per, split, splitCount, splitVendors: splitVendors.size, cheapestSingle: complete[0], dearestSingle: complete[complete.length - 1], awardedTotal, awardedCount: items.filter((i) => i.awarded).length };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, vendors, vendorIds]);
-
-  const awardLowest = () =>
-    setItems((prev) => prev.map((i) => {
-      if (i.poId) return i;
-      const low = lowest(i);
-      const winner = low === null ? "" : vendorIds.find((s) => priceOf(i, s) === low) || "";
-      return { ...i, awarded: winner };
-    }));
-  const awardVendor = (supplierId: string) =>
-    setItems((prev) => prev.map((i) => (i.poId ? i : { ...i, awarded: priceOf(i, supplierId) !== null ? supplierId : i.awarded })));
-
-  const pullFromSo = () => {
-    const so = salesOrders.find((s) => s.id === form.soId);
-    if (!so) return;
-    const fresh: Item[] = so.items.map((i) => ({ key: newKey(), partNumber: i.partNumber || "", description: i.description, quantity: String(Number(i.quantity)), unit: i.unit || "pcs", awarded: "", quotes: {} }));
-    setItems((prev) => {
-      const kept = prev.filter((i) => i.id || i.description.trim());
-      const next = [...kept, ...fresh];
-      refreshHistory(next);
-      return next;
-    });
-    if (!form.title) setForm((f) => ({ ...f, title: `Harga untuk ${so.soNumber} (${so.customer.name})` }));
-  };
-
-  const save = async (): Promise<boolean> => {
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      if (!form.title.trim()) throw new Error("Judul wajib diisi");
-      const valid = items.filter((i) => i.description.trim() && (num(i.quantity) ?? 0) > 0);
-      if (!valid.length) throw new Error("Isi minimal satu item dengan qty");
-
-      const payload = {
-        companyId,
-        title: form.title,
-        inquiryDate: form.inquiryDate,
-        neededDate: form.neededDate || null,
-        soId: form.soId || null,
-        notes: form.notes,
-        status: form.status,
-        vendorIds,
-        items: valid.map((i) => ({
-          id: i.id,
-          partNumber: i.partNumber,
-          description: i.description,
-          quantity: num(i.quantity),
-          unit: i.unit,
-          awardedSupplierId: i.awarded || null,
-          quotes: Object.fromEntries(vendorIds.map((s) => [s, priceOf(i, s) === null ? null : { unitPrice: priceOf(i, s), leadTimeDays: num(i.quotes[s]?.lead ?? "") }])),
+function Sheet({ record }: { record?: Inquiry }) {
+  const products = useChoices<Part>("/api/products");
+  const [order, setOrder] = useState(record?.salesOrder?.soNumber ?? "");
+  const form = useRecordForm({
+    api: "/api/price-inquiries",
+    list: "/supply-chain/price-inquiries",
+    noun: "Price inquiry",
+    record,
+    make: (r) => ({
+      title: r?.title ?? "",
+      inquiryDate: isoDate(r?.inquiryDate ?? new Date()),
+      neededDate: r?.neededDate ? isoDate(r.neededDate) : "",
+      soId: r?.soId ?? "",
+      notes: r?.notes ?? "",
+      vendors: (r?.vendors ?? []).map((v): Vendor => ({ id: v.supplierId, name: v.supplier.name })),
+      lines: r?.items.length
+        ? r.items.map((i): Line => ({
+            id: i.id, soItemId: i.soItemId, soNumber: i.soNumber, partNumber: i.partNumber ?? "", description: i.description, quantity: i.quantity, unit: i.unit ?? "", awarded: i.awardedSupplierId ?? "", poId: i.poId, poNumber: i.poNumber,
+            quotes: Object.fromEntries(Object.entries(i.quotes).map(([vendor, q]) => [vendor, { price: q.unitPrice, lead: q.leadTimeDays === null ? "" : String(q.leadTimeDays), notes: q.notes }])),
+          }))
+        : [blank()],
+    }),
+    body: ({ vendors, lines, ...d }) => ({
+      ...d,
+      neededDate: d.neededDate || null,
+      soId: d.soId || null,
+      vendorIds: vendors.map((v) => v.id),
+      items: lines.map((l) => ({
+        id: l.id, soItemId: l.soItemId, partNumber: l.partNumber, description: l.description, quantity: l.quantity, unit: l.unit,
+        awardedSupplierId: l.awarded || null,
+        quotes: Object.fromEntries(vendors.map(({ id }) => {
+          const q = l.quotes[id];
+          return [id, q?.price ? { unitPrice: q.price, leadTimeDays: q.lead ? Number(q.lead) : null, notes: q.notes } : null];
         })),
-      };
-      const res = await fetch(isNew ? "/api/price-inquiries" : `/api/price-inquiries/${inquiryId}`, {
-        method: isNew ? "POST" : "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.error || "Gagal menyimpan");
-      if (isNew) {
-        router.push(`/supply-chain/price-inquiries/${body.id}`);
-        return true;
-      }
-      await load();
-      setNotice("Tersimpan.");
-      return true;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal menyimpan");
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
+      })),
+    }),
+    check: (d) => lineTrouble(d.lines),
+  });
+  const { draft, set, setError, bind, act, step, busy } = form;
+  const { vendors, lines } = draft;
+  const status = record?.status ?? "draft";
+  const bought = useBought(lines.map((l) => l.partNumber.trim()));
+  const parts = products.data && bookOf(products.data).parts;
 
-  const createPos = async () => {
-    setOrdering(true);
-    setError(null);
-    setNotice(null);
+  const pull = async (soId: string) => {
     try {
-      if (!(await save())) return;
-      const res = await fetch(`/api/price-inquiries/${inquiryId}/award`, { method: "POST" });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.error || "Gagal membuat PO");
-      setCreatedPos(body.purchaseOrders);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal membuat PO");
-    } finally {
-      setOrdering(false);
+      const [need] = await request<Need[]>(`/api/sales-orders/needs?ids=${soId}`);
+      if (!need) return;
+      const open = need.items.filter((i) => i.outstandingQty > 0);
+      const have = new Set(lines.map((l) => l.soItemId));
+      const fresh = (open.length ? open : need.items).filter((i) => !have.has(i.id));
+      if (!fresh.length) toast.info(`All items of ${need.soNumber} are already on this list.`);
+      set((d) => ({
+        title: d.title || `Prices for ${need.soNumber} (${need.customer.name})`,
+        lines: [
+          ...d.lines.filter((l) => l.id || l.description.trim()),
+          ...fresh.map((i): Line => ({ ...blank(), soItemId: i.id, soNumber: need.soNumber, partNumber: i.partNumber ?? "", description: i.description, unit: i.unit ?? "pcs", quantity: i.outstandingQty || i.quantity })),
+        ],
+      }));
+    } catch (reason) {
+      setError((reason as Error).message);
     }
   };
 
-  if (loading) return <div className="py-8 text-center">Memuat…</div>;
+  const release = async (v: Vendor) => {
+    const priced = lines.filter((l) => priceFrom(l, v.id) > 0).length;
+    if (priced && !(await ask({ title: `Remove ${v.name}?`, text: `Its prices for ${counted(priced, "item")} are deleted when the document is saved.`, confirm: "Remove vendor", tone: "danger" }))) return;
+    set((d) => ({ vendors: d.vendors.filter((x) => x.id !== v.id), lines: d.lines.map((l) => (l.awarded === v.id ? { ...l, awarded: "" } : l)) }));
+  };
 
-  const unusedSuppliers = suppliers.filter((s) => !vendorIds.includes(s.id));
-  const pendingAward = items.filter((i) => i.awarded && !i.poId).length;
+  const award = (winner: (line: Line) => string) => set((d) => ({ lines: d.lines.map((l) => (l.poId ? l : { ...l, awarded: winner(l) || l.awarded })) }));
+
+  const ready = lines.filter((l) => l.awarded && !l.poId);
+  const makeOrders = async () => {
+    const winners = vendors.map((v) => ({ name: v.name, count: ready.filter((l) => l.awarded === v.id).length })).filter((v) => v.count);
+    const yes = await ask({
+      title: `Create ${counted(winners.length, "draft PO")}?`,
+      text: `One PO for each chosen vendor: ${winners.map((v) => `${v.name} (${counted(v.count, "item")})`).join(", ")}. Prices are copied, and the items can no longer be changed here.`,
+      confirm: `Create ${counted(winners.length, "PO")}`,
+    });
+    if (yes) step<{ purchaseOrders: { poNumber: string }[] }>(`/api/price-inquiries/${record?.id}/award`, {}, (made) => `Draft POs created: ${made.purchaseOrders.map((p) => p.poNumber).join(", ")}`);
+  };
+
+  const quantity = quantityColumn<Line>();
+  const unit = unitColumn<Line>();
+  const columns: LineColumn<Line>[] = [
+    { label: "Item", width: "320px", full: true, stick: true, cell: (line, put, i) => <Item line={line} put={put} row={i + 1} low={lowestOf(line, vendors)} history={bought[line.partNumber.trim()]} standard={Number(parts?.get(normPart(line.partNumber))?.standardPrice ?? 0)} /> },
+    { ...quantity, cell: (line, put, i) => (line.poId ? <span className="cell block">{jumlah(line.quantity)}</span> : quantity.cell(line, put, i)) },
+    { ...unit, cell: (line, put, i) => (line.poId ? <span className="cell block">{line.unit}</span> : unit.cell(line, put, i)) },
+    ...vendors.map((v): LineColumn<Line> => ({ key: v.id, label: v.name, width: "176px", num: true, wrap: true, cell: (line, put, i) => <div><Offer line={line} put={put} vendor={v} row={i + 1} low={lowestOf(line, vendors)} rivals={offersOf(line, vendors).length} /></div> })),
+  ];
 
   return (
-    <div className="max-w-full space-y-6">
-      <div className="flex items-center justify-between">
-        <button onClick={() => router.push("/supply-chain/price-inquiries")} className="text-sm text-slate-500 hover:text-slate-900">← Permintaan harga</button>
-        <div className="flex gap-3">
-          <button className={btnPrimary} disabled={saving || ordering} onClick={() => save()}>{saving ? "Menyimpan…" : "Simpan"}</button>
-        </div>
-      </div>
-
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Permintaan harga vendor</p>
-        <h1 className="text-2xl font-semibold text-slate-900">{isNew ? "Permintaan harga baru" : number}</h1>
-      </div>
-
-      {error && <div className="border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
-      {notice && <div className="border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
-      {createdPos.length > 0 && (
-        <div className="border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          <p className="font-medium">{createdPos.length} PO draft dibuat. Harga dari vendor pemenang sudah terisi di tiap PO.</p>
-          <ul className="mt-2 space-y-1">
-            {createdPos.map((p) => (
-              <li key={p.id}><Link className="underline" href={`/supply-chain/purchase-orders/${p.id}`}>{p.poNumber}</Link> · {p.supplierName} · {p.lines} item · {idr(p.total)}</li>
-            ))}
-          </ul>
-        </div>
+    <RecordPage
+      form={form}
+      title={record?.number ?? "New price inquiry"}
+      kind="Vendor price comparison"
+      listLabel="Price comparison"
+      api="/api/price-inquiries"
+      area={["purchasing"]}
+      type="PriceInquiry"
+      files
+      broad
+      status={{ kind: "PriceInquiry", value: status, onMove: record && ((to) => act({ status: to }, "Price inquiry stage updated")) }}
+      actions={record && status !== "cancelled" && (
+        <>
+          {ready.length > 0 && <Button type="button" disabled={!!busy} onClick={makeOrders}>Create POs from {counted(ready.length, "item")}</Button>}
+          {status === "draft" && vendors.length > 0 && <Button type="button" variant={ready.length ? "outline" : "default"} disabled={!!busy} onClick={() => act({ status: "open" }, "Awaiting vendor prices")}>Sent to vendors</Button>}
+        </>
       )}
-
-      <section className="border border-slate-200 bg-white p-5">
-        <div className="grid gap-4 md:grid-cols-4">
-          <label className="text-sm text-slate-700 md:col-span-2">Judul
-            <input className={`${field} mt-1`} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="mis. Sparepart mobil crane Waskita" />
-          </label>
-          <label className="text-sm text-slate-700">Tanggal
-            <input type="date" className={`${field} mt-1`} value={form.inquiryDate} onChange={(e) => setForm({ ...form, inquiryDate: e.target.value })} />
-          </label>
-          <label className="text-sm text-slate-700">Butuh sebelum
-            <input type="date" className={`${field} mt-1`} value={form.neededDate} onChange={(e) => setForm({ ...form, neededDate: e.target.value })} />
-          </label>
-          <label className="text-sm text-slate-700 md:col-span-2">Untuk Sales Order (opsional)
-            <div className="mt-1 flex gap-2">
-              <select className={field} value={form.soId} onChange={(e) => setForm({ ...form, soId: e.target.value })}>
-                <option value="">Tidak terkait penjualan</option>
-                {salesOrders.map((s) => <option key={s.id} value={s.id}>{s.soNumber} · {s.customer.name} · {s.poNumber}</option>)}
-              </select>
-              <button type="button" className={btn} disabled={!form.soId} onClick={pullFromSo}>Ambil item</button>
-            </div>
-            <span className="text-xs text-slate-400">PO yang dibuat dari sini otomatis terhubung ke SO ini, jadi masuk ke margin.</span>
-          </label>
-          {!isNew && (
-            <label className="text-sm text-slate-700">Status
-              <select className={`${field} mt-1`} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                {STATUS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
-            </label>
-          )}
-          <label className="text-sm text-slate-700 md:col-span-4">Catatan
-            <input className={`${field} mt-1`} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </label>
-        </div>
-      </section>
-
-      <section className="border border-slate-200 bg-white p-5">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Vendor yang dimintai harga</h2>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+      menu={record && status !== "cancelled" ? [{ label: "Cancel price inquiry", icon: Ban, onSelect: () => act({ status: "cancelled" }, "Price inquiry cancelled"), edits: true }] : []}
+      remove={record && { rule: REMOVAL.PriceInquiry, row: record }}
+    >
+      <Section fields>
+        <Field label="Requirement" required><Input {...bind("title")} placeholder="Crane spare parts for Waskita" /></Field>
+        <Field label="Date" required><Input {...bind("inquiryDate")} type="date" /></Field>
+        <Field label="For Sales Order" hint="POs created from here are linked to this order.">
+          <OrderPicker
+            value={draft.soId}
+            known={record?.salesOrder?.soNumber}
+            only={(o) => o.status !== "cancelled"}
+            placeholder="Not tied to a sale"
+            onChange={(soId, row) => {
+              set({ soId });
+              setOrder(row?.soNumber ?? "");
+              if (soId && lines.every((l) => !l.id && !l.description.trim())) void pull(soId);
+            }}
+          />
+        </Field>
+        <Field label="Needed by"><Input {...bind("neededDate")} type="date" /></Field>
+        <Field label="Note" wide><Textarea {...bind("notes")} rows={2} /></Field>
+      </Section>
+      <Section title="Vendors asked for prices">
+        <ul className="picks">
           {vendors.map((v) => (
-            <span key={v.id} className="inline-flex items-center gap-2 border border-slate-300 px-2.5 py-1 text-sm text-slate-800">
+            <li key={v.id} className="pick">
               {v.name}
-              <button type="button" className="text-slate-400 hover:text-red-600" onClick={() => setVendorIds((p) => p.filter((x) => x !== v.id))} aria-label={`Hapus ${v.name}`}>×</button>
-            </span>
+              {!lines.some((l) => l.poId && l.awarded === v.id) && <button type="button" aria-label={`Remove ${v.name}`} title="Remove this vendor" onClick={() => void release(v)}><X aria-hidden="true" /></button>}
+            </li>
           ))}
-          <select className="h-9 border border-slate-300 bg-white px-2 text-sm" value="" onChange={(e) => e.target.value && setVendorIds((p) => [...p, e.target.value])}>
-            <option value="">{unusedSuppliers.length ? "Tambah vendor…" : "Semua vendor sudah dipilih"}</option>
-            {unusedSuppliers.map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
-          </select>
-          <Link href="/supply-chain/suppliers/new" className="text-xs text-slate-500 underline">Vendor belum ada? Tambah dulu</Link>
-        </div>
-        {isNew && <p className="mt-3 text-xs text-slate-400">Simpan dulu, lalu isi harga tiap vendor di tabel perbandingan.</p>}
-      </section>
+          <li className="pick-add"><SupplierPicker value="" aria-label="Add vendor" placeholder="Add vendor" only={(s) => !vendors.some((v) => v.id === s.id)} onChange={(_, s) => { if (s) set({ vendors: [...vendors, { id: s.id, name: s.name }] }); }} /></li>
+        </ul>
+      </Section>
+      <Section
+        title="Price per item"
+        note={vendors.length ? "Enter unit prices before PPN, then choose a vendor for each item." : "Add vendors above to show their price columns."}
+        tools={draft.soId ? <Button type="button" variant="soft" size="sm" onClick={() => void pull(draft.soId)}>Copy items from {order}</Button> : undefined}
+      >
+        <Lines label="Price per item" lines={lines} onChange={(next) => set({ lines: next })} columns={columns} blank={blank} fixed={(l) => !!l.poId} addLabel="Add item" />
+      </Section>
+      <Compare lines={lines} vendors={vendors} onVendor={(v) => award((l) => (priceFrom(l, v) > 0 ? v : ""))} onLowest={() => award((l) => vendors.find((v) => priceFrom(l, v.id) === lowestOf(l, vendors))?.id ?? "")} />
+    </RecordPage>
+  );
+}
 
-      <section className="border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">{isNew ? "Item yang dibutuhkan" : "Perbandingan harga"}</h2>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={btn} onClick={() => refreshHistory(items)}>Cek harga terakhir</button>
-            {!isNew && vendors.length > 0 && <button type="button" className={btn} onClick={awardLowest}>Pilih termurah per item</button>}
-            <button type="button" className={btn} onClick={() => setItems((p) => [...p, blankItem()])}>Tambah item</button>
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px]">
-            <thead>
-              <tr className="border-b border-slate-200">
-                <th className={`${th} w-32`}>Part no.</th>
-                <th className={th}>Deskripsi</th>
-                <th className={`${th} w-20`}>Qty</th>
-                <th className={`${th} w-16`}>Sat.</th>
-                {!isNew && vendors.map((v) => (
-                  <th key={v.id} className={`${th} min-w-40`}>
-                    {v.name}
-                    <button type="button" className="ml-2 normal-case tracking-normal text-slate-500 underline" onClick={() => awardVendor(v.id)}>pilih semua</button>
-                  </th>
-                ))}
-                {!isNew && <th className={`${th} min-w-44`}>Dipilih</th>}
-                <th className={`${th} min-w-56`}>Riwayat harga beli</th>
-                <th className="w-8" />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((i) => {
-                const low = lowest(i);
-                const locked = !!i.poId;
-                const hist = history[i.key] || [];
-                const sell = sellPrice.get(i.partNumber.trim().toLowerCase());
-                return (
-                  <tr key={i.key} className={`border-b border-slate-100 align-top ${locked ? "bg-slate-50" : ""}`}>
-                    <td className="p-1.5"><input className={field} disabled={locked} value={i.partNumber} onChange={(e) => setItem(i.key, { partNumber: e.target.value })} onBlur={() => i.partNumber && refreshHistory(items)} /></td>
-                    <td className="p-1.5"><input className={field} disabled={locked} value={i.description} onChange={(e) => setItem(i.key, { description: e.target.value })} />{i.soNumber && <span className="mt-0.5 block text-[11px] text-slate-400">Untuk {i.soNumber}</span>}</td>
-                    <td className="p-1.5"><input className={`${field} text-right`} disabled={locked} inputMode="decimal" value={i.quantity} onChange={(e) => setItem(i.key, { quantity: e.target.value })} /></td>
-                    <td className="p-1.5"><input className={field} disabled={locked} value={i.unit} onChange={(e) => setItem(i.key, { unit: e.target.value })} /></td>
-                    {!isNew && vendors.map((v) => {
-                      const p = priceOf(i, v.id);
-                      const best = p !== null && low !== null && p === low && vendors.filter((x) => priceOf(i, x.id) !== null).length > 1;
-                      return (
-                        <td key={v.id} className="p-1.5">
-                          <input
-                            className={`${field} text-right tabular-nums ${best ? "border-emerald-500 bg-emerald-50 font-semibold" : ""}`}
-                            inputMode="decimal"
-                            placeholder="Harga satuan"
-                            value={i.quotes[v.id]?.price ?? ""}
-                            onChange={(e) => setQuote(i.key, v.id, { price: e.target.value })}
-                          />
-                          <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
-                            <input className="h-6 w-12 border border-slate-200 px-1 text-right" inputMode="numeric" placeholder="-" value={i.quotes[v.id]?.lead ?? ""} onChange={(e) => setQuote(i.key, v.id, { lead: e.target.value })} /> hari
-                            {p !== null && low !== null && p > low && <span className="ml-auto text-slate-500">+{Math.round(((p - low) / low) * 100)}%</span>}
-                          </div>
-                        </td>
-                      );
-                    })}
-                    {!isNew && (
-                      <td className="p-1.5">
-                        {locked ? (
-                          <Link className="text-sm underline" href={`/supply-chain/purchase-orders/${i.poId}`}>{i.poNumber}</Link>
-                        ) : (
-                          <select className={field} value={i.awarded} onChange={(e) => setItem(i.key, { awarded: e.target.value })}>
-                            <option value="">Belum dipilih</option>
-                            {vendors.filter((v) => priceOf(i, v.id) !== null).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-                          </select>
-                        )}
-                      </td>
-                    )}
-                    <td className="p-1.5 text-xs text-slate-500">
-                      {i.partNumber.trim() ? (
-                        hist.length ? (
-                          <ul className="space-y-0.5">
-                            {hist.slice(0, 3).map((h) => (
-                              <li key={h.supplierId}>{h.supplierName}: <b className="font-semibold text-slate-700">{idr(h.last)}</b> <span className="text-slate-400">({dt(h.lastDate)}{h.count > 1 ? `, ${h.count}x` : ""})</span></li>
-                            ))}
-                            {sell && low !== null && sell > 0 && <li className="text-slate-400">Harga jual standar {idr(sell)}, margin {Math.round(((sell - low) / sell) * 100)}% di harga termurah</li>}
-                          </ul>
-                        ) : <span className="text-slate-300">belum pernah dibeli</span>
-                      ) : <span className="text-slate-300">isi nomor part</span>}
-                    </td>
-                    <td className="p-1.5 text-center">
-                      {!locked && items.length > 1 && <button type="button" className="text-slate-300 hover:text-red-600" onClick={() => setItems((p) => p.filter((x) => x.key !== i.key))} aria-label="Hapus baris">×</button>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            {!isNew && vendors.length > 0 && (
-              <tfoot>
-                <tr className="border-t border-slate-300 bg-slate-50">
-                  <td colSpan={4} className="px-2 py-2 text-sm font-semibold text-slate-700">Total per vendor (sebelum PPN)</td>
-                  {totals.per.map((p) => (
-                    <td key={p.id} className="px-2 py-2 text-right text-sm tabular-nums">
-                      <b className={totals.cheapestSingle?.id === p.id ? "text-emerald-700" : "text-slate-900"}>{p.quoted ? idr(p.total) : "-"}</b>
-                      <span className="block text-[11px] text-slate-400">{p.quoted}/{items.filter((x) => x.description.trim()).length} item{p.complete ? " · lengkap" : ""}</span>
-                    </td>
-                  ))}
-                  <td colSpan={3} />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </section>
+/** What each part number was bought for before; asked once per number. */
+function useBought(partNumbers: string[]) {
+  const [known, setKnown] = useState<Record<string, VendorPrice[]>>({});
+  const missing = [...new Set(partNumbers)].filter((p) => p && !known[p]).join("\n");
+  useEffect(() => {
+    if (!missing) return;
+    const asked = missing.split("\n");
+    let alive = true;
+    request<{ history: VendorPrice[][] }>("/api/price-history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: asked.map((partNumber) => ({ partNumber, description: "" })) }) })
+      .then(({ history }) => { if (alive) setKnown((k) => ({ ...k, ...Object.fromEntries(asked.map((p, i) => [p, history[i]])) })); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [missing]);
+  return known;
+}
 
-      {!isNew && vendors.length > 0 && (
-        <section className="grid gap-4 md:grid-cols-3">
-          <div className="border border-slate-200 bg-white p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400">Termurah per item</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{totals.splitCount ? idr(totals.split) : "-"}</p>
-            <p className="mt-0.5 text-xs text-slate-500">{totals.splitCount ? `dari ${totals.splitVendors} vendor, ${totals.splitCount} item berharga` : "Isi harga vendor dulu"}</p>
-          </div>
-          <div className="border border-slate-200 bg-white p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400">Satu vendor termurah</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{totals.cheapestSingle ? idr(totals.cheapestSingle.total) : "-"}</p>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {totals.cheapestSingle
-                ? `${vendors.find((v) => v.id === totals.cheapestSingle!.id)?.name}${totals.dearestSingle && totals.dearestSingle.id !== totals.cheapestSingle.id ? `, hemat ${idr(totals.dearestSingle.total - totals.cheapestSingle.total)} dari yang termahal` : ""}`
-                : "Belum ada vendor yang menghargai semua item"}
-            </p>
-          </div>
-          <div className="border border-slate-200 bg-white p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400">Pilihan Anda</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{totals.awardedCount ? idr(totals.awardedTotal) : "-"}</p>
-            <p className="mt-0.5 text-xs text-slate-500">{totals.awardedCount} item dipilih, {pendingAward} belum dibuat PO</p>
-          </div>
-        </section>
+interface CellProps {
+  line: Line;
+  put: (patch: Partial<Line>) => void;
+  row: number;
+  /** Infinity while nobody has quoted this line. */
+  low: number;
+}
+
+function Item({ line, put, row, low, history, standard }: CellProps & { history?: VendorPrice[]; standard: number }) {
+  return (
+    <div className="line-name">
+      {line.poId ? (
+        <div className="cell">
+          <strong className="font-semibold">{line.description}</strong>
+          <p className="text-ink-2">{line.partNumber}</p>
+          <p>Already turned into <Link className="link" href={`/supply-chain/purchase-orders/${line.poId}`}>{line.poNumber}</Link></p>
+        </div>
+      ) : (
+        <>
+          <PartField value={line.partNumber} aria-label={`Part number, line ${row}`} onChange={(partNumber, part, before) => put({ partNumber, ...(part && renames(line.description, before) ? { description: part.name, unit: part.unit?.code ?? line.unit } : {}) })} />
+          <LineText value={line.description} aria-label={`Item name, line ${row}`} placeholder="Item name" onChange={(e) => put({ description: e.target.value })} />
+        </>
       )}
-
-      {!isNew && (
-        <div className="flex flex-wrap items-center gap-3">
-          <button className={btnPrimary} disabled={saving || ordering || pendingAward === 0} onClick={createPos}>
-            {ordering ? "Membuat PO…" : `Buat PO dari pilihan (${pendingAward} item)`}
-          </button>
-          <span className="text-xs text-slate-400">Satu PO draft per vendor pemenang. Harga terisi otomatis, PO ini terhubung ke SO di atas.</span>
-        </div>
-      )}
-
-      {!isNew && <Attachments referenceType="PriceInquiry" referenceId={inquiryId!} />}
+      {line.soNumber && <p className="part-hint" data-tone="info">For {line.soNumber}</p>}
+      {history && <p className="part-hint" data-tone="info">{history.length ? `Last purchased: ${history.slice(0, 3).map((h) => `${h.supplierName} ${rupiah(h.last)} (${tanggal(h.lastDate)})`).join("; ")}` : "Never purchased."}</p>}
+      {standard > 0 && Number.isFinite(low) && <p className="part-hint" data-tone="info">Standard price {rupiah(standard)}. The lowest is {against(low, standard)}.</p>}
     </div>
+  );
+}
+
+function Offer({ line, put, vendor, row, low, rivals }: CellProps & { vendor: Vendor; rivals: number }) {
+  const quote = line.quotes[vendor.id] ?? { price: 0, lead: "", notes: null };
+  const chosen = line.awarded === vendor.id;
+  const change = (patch: Partial<Quote>) => {
+    const next = { ...quote, ...patch };
+    put({ quotes: { ...line.quotes, [vendor.id]: next }, ...(chosen && !next.price ? { awarded: "" } : {}) });
+  };
+  const rank = quote.price > 0 && rivals > 1 ? (quote.price === low ? "Lowest" : above(quote.price, low)) : "";
+
+  if (line.poId) {
+    return (
+      <div className="offer" data-chosen={chosen ? "" : undefined}>
+        <span className="cell strong block">{quote.price ? nominal(quote.price) : "-"}</span>
+        {(rank || chosen) && <p className="offer-foot"><span data-best={rank === "Lowest" ? "" : undefined}>{rank}</span>{chosen && <Badge tone="info">Chosen</Badge>}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="offer" data-chosen={chosen ? "" : undefined}>
+      <NumberInput blank value={quote.price} onValue={(price) => change({ price })} placeholder="Unit price" aria-label={`${vendor.name} price, line ${row}`} />
+      {quote.price > 0 && (
+        <>
+          <label className="offer-lead">Delivery <Input inputMode="numeric" maxLength={3} value={quote.lead} placeholder="?" onChange={(e) => change({ lead: e.target.value.replace(/\D/g, "") })} aria-label={`${vendor.name} delivery time in days, line ${row}`} /> days</label>
+          <div className="offer-foot">
+            <span data-best={rank === "Lowest" ? "" : undefined}>{rank}</span>
+            <button type="button" className="offer-pick" aria-pressed={chosen} aria-label={`${chosen ? "Deselect" : "Choose"} ${vendor.name} for line ${row}`} onClick={() => put({ awarded: chosen ? "" : vendor.id })}>{chosen ? "Chosen" : "Choose"}</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Totals per vendor, next to what splitting the order over the cheapest vendors would cost. */
+function Compare({ lines, vendors, onVendor, onLowest }: { lines: Line[]; vendors: Vendor[]; onVendor: (vendor: string) => void; onLowest: () => void }) {
+  const named = lines.filter((l) => l.description.trim());
+  const add = (rows: { line: Line; price: number }[]) => rows.filter((r) => r.price > 0).reduce((s, r) => s + times(r.line.quantity, r.price), 0);
+  const priced = named.filter((l) => offersOf(l, vendors).length);
+  if (!priced.length) return null;
+
+  const totals = vendors.map((v) => {
+    const quoted = named.filter((l) => priceFrom(l, v.id) > 0);
+    return { ...v, quoted: quoted.length, total: add(quoted.map((line) => ({ line, price: priceFrom(line, v.id) }))) };
+  });
+  const whole = totals.filter((t) => t.quoted === named.length).sort((a, b) => a.total - b.total);
+  const split = add(priced.map((line) => ({ line, price: lowestOf(line, vendors) })));
+  const chosen = named.filter((l) => l.awarded);
+  const open = named.some((l) => !l.poId);
+  const count = (n: number) => `${n} of ${counted(named.length, "item")}`;
+  const saving = whole.length > 0 && priced.length === named.length ? whole[0].total - split : 0;
+
+  return (
+    <Section title="Compare totals" note="Before PPN.">
+      <table className="plain">
+        <thead><tr><th scope="col">Vendor</th><th scope="col" className="num">Total</th>{open && vendors.length > 0 && <th scope="col"><span className="sr-only">Choose</span></th>}</tr></thead>
+        <tbody>
+          {totals.map((t) => (
+            <tr key={t.id}>
+              <td>{t.name}<span className="block text-ink-2">{count(t.quoted)}</span></td>
+              <td className="num"><strong className="font-semibold">{t.quoted ? rupiah(t.total) : "-"}</strong>{whole.length > 1 && t.quoted === named.length && <span className="block text-ink-2" data-best={t.id === whole[0].id ? "" : undefined}>{t.id === whole[0].id ? "Lowest" : above(t.total, whole[0].total)}</span>}</td>
+              {open && <td className="num"><Button type="button" size="sm" variant="outline" disabled={!t.quoted} aria-label={`Choose everything from ${t.name}`} onClick={() => onVendor(t.id)}>Choose all</Button></td>}
+            </tr>
+          ))}
+          {vendors.length > 1 && (
+            <tr>
+              <td>Cheapest vendor per item<span className="block text-ink-2">{count(priced.length)}{saving > 0 && `, saves ${rupiah(saving)} over a single vendor`}</span></td>
+              <td className="num"><strong className="font-semibold">{rupiah(split)}</strong></td>
+              {open && <td className="num"><Button type="button" size="sm" variant="outline" onClick={onLowest}>Choose cheapest</Button></td>}
+            </tr>
+          )}
+          <tr>
+            <td><strong className="font-semibold">Your choice</strong><span className="block text-ink-2">{count(chosen.length)}</span></td>
+            <td className="num"><strong className="text-[16px] font-bold">{chosen.length ? rupiah(add(chosen.map((line) => ({ line, price: priceFrom(line, line.awarded) })))) : "-"}</strong></td>
+            {open && <td />}
+          </tr>
+        </tbody>
+      </table>
+    </Section>
   );
 }
