@@ -84,7 +84,7 @@ function Sheet({ record, employeeId }: { record?: Reimbursement; employeeId: str
           : <Field label="Employee" required><EmployeePicker {...pick("employeeId")} only={(e) => e.status === "active"} /></Field>}
         <Field label="Request date" required><Input {...bind("submissionDate")} type="date" /></Field>
         <Field label="For"><Select {...bind("category")}>{Object.entries(EXPENSE).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
-        <Field label="Amount (Rp)" required><NumberInput {...num("amount")} /></Field>
+        <Field label="Amount (Rp)" required><NumberInput money {...num("amount")} /></Field>
         {seesProjects
           ? <Field label="Project" hint="Once approved, the amount counts as a project cost."><ProjectPicker {...pick("projectId")} known={record?.project?.projectName} placeholder="Not tied to a project" /></Field>
           : record?.project && <Value label="Project">{record.project.projectName}</Value>}

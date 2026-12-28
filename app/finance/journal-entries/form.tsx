@@ -79,8 +79,8 @@ function Sheet({ record, accounts }: { record?: Entry; accounts: Account[] }) {
   const columns: LineColumn<Line>[] = [
     { label: "Account", width: "34%", full: true, cell: (l, put, i) => <Picker aria-label={`Account, line ${i + 1}`} value={l.accountCode} onChange={(accountCode) => put({ accountCode })} choices={choices} known={l.accountCode} placeholder="Search account code or name" /> },
     { label: "Description", full: true, cell: (l, put, i) => <LineText aria-label={`Description, line ${i + 1}`} value={l.description} placeholder="Description" onChange={(e) => put({ description: e.target.value })} /> },
-    { label: "Debit (Rp)", width: "150px", num: true, cell: (l, put) => <NumberInput value={l.debitAmount} onValue={(debitAmount) => put({ debitAmount, ...(debitAmount ? { creditAmount: 0 } : {}) })} /> },
-    { label: "Credit (Rp)", width: "150px", num: true, cell: (l, put) => <NumberInput value={l.creditAmount} onValue={(creditAmount) => put({ creditAmount, ...(creditAmount ? { debitAmount: 0 } : {}) })} /> },
+    { label: "Debit (Rp)", width: "150px", num: true, cell: (l, put) => <NumberInput money value={l.debitAmount} onValue={(debitAmount) => put({ debitAmount, ...(debitAmount ? { creditAmount: 0 } : {}) })} /> },
+    { label: "Credit (Rp)", width: "150px", num: true, cell: (l, put) => <NumberInput money value={l.creditAmount} onValue={(creditAmount) => put({ creditAmount, ...(creditAmount ? { debitAmount: 0 } : {}) })} /> },
   ];
 
   const post = async () => {

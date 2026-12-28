@@ -8,7 +8,9 @@ export async function downloadRows<T>(title: string, columns: Column<T>[], rows:
   const body = rows.map((row) => columns.map((column) => {
     const v = column.value(row);
     if (v === null || v === undefined || v === "") return "";
-    if (column.kind === "money" || column.kind === "number") return Number(v);
+    // The cell keeps the exact amount and only shows whole rupiah.
+    if (column.kind === "money") return { v: Number(v), t: "n", z: "#,##0" };
+    if (column.kind === "number") return Number(v);
     if (column.kind === "date") return new Date(String(v));
     return String(v);
   }));

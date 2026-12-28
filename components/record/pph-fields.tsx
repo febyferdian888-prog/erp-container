@@ -26,7 +26,7 @@ export function PphFields({ amount, onAmount, base, label, hint, proof, proofDat
         label={label}
         hint={<>{hint}{usual > 0 && usual !== amount && <> <button type="button" className="btn btn-link" onClick={() => onAmount(usual)}>Fill in 2% ({rupiah(usual)})</button></>}</>}
       >
-        <NumberInput value={amount} onValue={onAmount} />
+        <NumberInput money value={amount} onValue={onAmount} />
       </Field>
       {amount > 0 && (
         <>

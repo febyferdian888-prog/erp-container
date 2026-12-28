@@ -95,7 +95,7 @@ function Sheet({ record, invoices, from }: { record?: Payment; invoices: Invoice
           required
           hint={open === undefined ? undefined : draft.amount > open + 0.5 ? <span className="text-danger">This is {rupiah(draft.amount - open)} more than the balance due and will be recorded as an overpayment.</span> : `Balance due before this receipt: ${rupiah(open)}.`}
         >
-          <NumberInput {...num("amount")} />
+          <NumberInput money {...num("amount")} />
         </Field>
         <Field label="Payment method"><Select {...bind("method")}>{Object.entries(METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
         <Field label="Payment for" required hint="Printed on the receipt." wide><Input {...bind("description")} placeholder="Down payment for quotation QT-2026-0001" /></Field>

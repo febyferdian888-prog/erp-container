@@ -6,7 +6,7 @@ import { ReportTable } from "@/components/report-table";
 import { Stat, Stats } from "@/components/stat";
 import { Skeleton } from "@/components/ui/skeleton";
 import { joined } from "@/components/work";
-import { counted, jumlah, nominal, rupiah, rupiahShort } from "@/lib/format";
+import { counted, jumlah, nominal, persen, rupiah, rupiahShort } from "@/lib/format";
 import { useRecords } from "@/lib/records";
 
 interface Row {
@@ -48,8 +48,6 @@ interface Trace {
   }[];
 }
 
-const percent = (n: number) => `${jumlah(Math.round(n * 10) / 10)}%`;
-
 function basis(r: Row) {
   if (r.cost === null) return r.costDraftOnly > 0 ? "PO still in Draft, not counted" : "No PO or bill yet";
   return joined(r.costCommitted === 0 ? "From vendor bills" : r.costActual === 0 ? "From POs, not billed yet" : "Partly not billed by vendors", r.costIsAllocated && "split from a combined PO");
@@ -61,7 +59,7 @@ const COLUMNS: Column<Row>[] = [
   { key: "jual", label: "Selling price", kind: "money", value: (r) => r.revenue },
   { key: "beli", label: "Purchase cost", kind: "money", value: (r) => r.cost, show: (r) => <>{r.cost !== null && nominal(r.cost)}<small className="under">{basis(r)}</small></> },
   { key: "margin", label: "Margin", kind: "money", value: (r) => r.margin },
-  { key: "persen", label: "Margin (%)", kind: "number", value: (r) => (r.marginPct === null ? null : Math.round(r.marginPct * 10) / 10) },
+  { key: "persen", label: "Margin (%)", kind: "number", value: (r) => (r.marginPct === null ? null : Math.round(r.marginPct)) },
 ];
 
 export function Margin({ of }: { of: MarginData }) {
@@ -69,7 +67,7 @@ export function Margin({ of }: { of: MarginData }) {
   return (
     <>
       <Stats>
-        <Stat label="Margin" value={of.coveredCount ? rupiahShort(margin) : "None yet"} sub={of.coveredRevenue > 0 ? `${percent((margin / of.coveredRevenue) * 100)} of sales of ${rupiahShort(of.coveredRevenue)}` : undefined} tone={margin < 0 ? "danger" : undefined} />
+        <Stat label="Margin" value={of.coveredCount ? rupiahShort(margin) : "None yet"} sub={of.coveredRevenue > 0 ? `${persen((margin / of.coveredRevenue) * 100)} of sales of ${rupiahShort(of.coveredRevenue)}` : undefined} tone={margin < 0 ? "danger" : undefined} />
         <Stat label="Purchase cost" value={rupiahShort(of.coveredCost)} sub="Vendor bills and POs already sent" />
         <Stat label="Sales Orders with a cost" value={`${of.coveredCount} of ${of.totalCount}`} sub={of.coveredCount < of.totalCount ? "The rest are shown without a margin" : "All of them have a cost"} />
       </Stats>
@@ -109,7 +107,7 @@ function Goods({ id }: { id: string }) {
             <small className="under">{i.purchases.length ? i.purchases.map((p) => `${p.supplierName}, ${p.billNumber}, ${jumlah(p.quantity)} x ${rupiah(p.unitPrice)}`).join("; ") : "No purchases match this item yet"}</small>
           </span>
           <span>{jumlah(i.qty)} x {rupiah(i.sellPrice)}<small className="under">{i.avgBuyPrice === null ? "No purchase price yet" : `Average purchase price ${rupiah(Math.round(i.avgBuyPrice))}`}</small></span>
-          <span className="num">{i.marginPerUnit === null || i.marginPct === null ? "" : <><span className={i.marginPerUnit < 0 ? "text-danger" : undefined}>{rupiah(Math.round(i.marginPerUnit))}</span><small className="under">{percent(i.marginPct)} per unit</small></>}</span>
+          <span className="num">{i.marginPerUnit === null || i.marginPct === null ? "" : <><span className={i.marginPerUnit < 0 ? "text-danger" : undefined}>{rupiah(Math.round(i.marginPerUnit))}</span><small className="under">{persen(i.marginPct)} per unit</small></>}</span>
         </li>
       ))}
     </ul>

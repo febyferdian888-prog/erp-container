@@ -87,7 +87,7 @@ function ReportForm({ invoiceId, rest, onDone }: { invoiceId: string; rest: numb
   return (
     <form onSubmit={submit} className="mb-4">
       <div className="fields">
-        <Field label="Amount paid" required><NumberInput value={amount} onValue={setAmount} autoFocus /></Field>
+        <Field label="Amount paid" required><NumberInput money value={amount} onValue={setAmount} autoFocus /></Field>
         <Field label="Payment date" required><Input type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} /></Field>
         <Field label="Payment method"><Select value={method} onChange={(e) => setMethod(e.target.value)}>{Object.entries(METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
         <Field label="Note"><Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Sending bank, account name" /></Field>

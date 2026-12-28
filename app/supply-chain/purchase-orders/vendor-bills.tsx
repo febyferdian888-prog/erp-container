@@ -180,7 +180,7 @@ export function BillEntry({ poId, ppnPercent, amount, billId, itemIds, onDone }:
         <Field label="Vendor tax invoice" required={ppnPercent > 0} hint="17 digits from Coretax, or 16 digits in the old format."><Input {...bind("vendorTaxInvoiceNumber")} inputMode="numeric" autoComplete="off" /></Field>
         <Field label="Tax invoice date"><Input {...bind("vendorTaxInvoiceDate")} type="date" /></Field>
         <Field label="Amount before PPN" required hint={`With PPN ${jumlah(ppnPercent)}%: ${rupiah(entry.totalAmount * (1 + ppnPercent / 100))}. Match it with the vendor's document.`}>
-          <NumberInput value={entry.totalAmount} onValue={(totalAmount) => setEntry({ ...entry, totalAmount })} />
+          <NumberInput money value={entry.totalAmount} onValue={(totalAmount) => setEntry({ ...entry, totalAmount })} />
         </Field>
         <Field label="Bill date" required><Input {...bind("billDate")} type="date" /></Field>
         <Field label="Due date"><Input {...bind("dueDate")} type="date" /></Field>

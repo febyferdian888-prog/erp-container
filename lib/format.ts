@@ -4,7 +4,6 @@ export { daysPast };
 
 const full = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const whole = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
-const cents = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 const dayTime = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
@@ -23,23 +22,25 @@ const date = (v: When) => {
 };
 const minus = (n: number, text: string) => (n < 0 ? `-${text}` : text);
 
-/** Exact amount for documents: Rp 559.498,32, or Rp 1.250.000 when there are no cents. */
+// PPN leaves cents in stored amounts. Screens show whole rupiah; the stored value keeps them so journals still balance.
+const round = (v: Num) => Math.round(num(v)) || 0;
+
+/** Rp 1.250.000 */
 export function rupiah(v: Num) {
-  const sen = Math.round(num(v) * 100);
-  return minus(sen, `Rp\u00a0${(sen % 100 ? cents : whole).format(Math.abs(sen) / 100)}`);
+  const n = round(v);
+  return minus(n, `Rp\u00a0${whole.format(Math.abs(n))}`);
 }
 
 /** Whole rupiah without the prefix, for table columns whose header names the currency. */
-export const nominal = (v: Num) => whole.format(num(v));
+export const nominal = (v: Num) => whole.format(round(v));
 
-/** Short amount for counters: Rp 1,25 bn */
+/** Whole percent, for shares and margins. */
+export const persen = (v: Num) => `${whole.format(round(v))}%`;
+
+/** Short amount for counters: Rp 1.527 mn. Below 100 million it is written in full, where rounding to a million would mislead. */
 export function rupiahShort(v: Num) {
   const n = num(v);
-  const a = Math.abs(n);
-  const cut = (x: number, digits: number) => x.toLocaleString("id-ID", { maximumFractionDigits: digits });
-  if (a >= 1e9) return minus(n, `Rp\u00a0${cut(a / 1e9, 2)}\u00a0bn`);
-  if (a >= 1e6) return minus(n, `Rp ${cut(a / 1e6, 1)} mn`);
-  return minus(n, `Rp\u00a0${whole.format(a)}`);
+  return Math.abs(n) >= 1e8 ? minus(n, `Rp\u00a0${whole.format(Math.abs(n) / 1e6)}\u00a0mn`) : rupiah(n);
 }
 
 /** Whole percent. 100 means nothing is left and 0 means nothing is there, so 837 of 838 reads 99. */

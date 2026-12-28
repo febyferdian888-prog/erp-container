@@ -90,7 +90,7 @@ function Sheet({ record, units, categories, sku }: { record?: Product; units: Un
         <Field label="Part number" required hint={isNew ? "Cannot be changed after saving." : undefined}><Input {...bind("sku")} readOnly={!isNew} autoComplete="off" spellCheck={false} /></Field>
         <Field label="Type" hint="Services are not counted as stock."><Select {...bind("itemType")}><option value="goods">Goods</option><option value="service">Service</option></Select></Field>
         <Field label="Unit" required><Select {...bind("unitId")}><option value="">Choose a unit</option>{units.map((u) => <option key={u.id} value={u.id}>{u.code === u.name ? u.code : `${u.code} (${u.name})`}</option>)}</Select></Field>
-        <Field label="Standard price (Rp)" hint="Filled in automatically when this item is chosen on a PO."><NumberInput {...num("standardPrice")} /></Field>
+        <Field label="Standard price (Rp)" hint="Filled in automatically when this item is chosen on a PO."><NumberInput money {...num("standardPrice")} /></Field>
         <Field label="Category"><Select {...bind("categoryId")}><option value="">No category</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
       </Section>
       <Section title="Part details" fields>

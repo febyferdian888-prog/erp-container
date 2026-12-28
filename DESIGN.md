@@ -55,7 +55,7 @@ Seluruh antarmuka dan PDF berbahasa Inggris (sejak 28 Des 2026). Jangan menambah
 | Bukti potong | Withholding slip |
 | DPP | Tax base |
 
-Tetap seperti aslinya: PPN, PPh 23, NPWP, DP, PIC, BOM, RFQ, Coretax, SPT Masa, e-Bupot. Angka memakai format Indonesia (Rp 1.526.532.785), tanggal berbentuk 28 Dec 2026. Tombol batal di dialog bernama "Go back", supaya tidak tertukar dengan membatalkan dokumen. Kata cari di menu dan judul kolom impor berbahasa Indonesia tetap dikenali.
+Tetap seperti aslinya: PPN, PPh 23, NPWP, DP, PIC, BOM, RFQ, Coretax, SPT Masa, e-Bupot. Angka memakai format Indonesia tanpa angka di belakang koma (Rp 1.526.532.785); kotak ringkasan menyingkat mulai 100 juta (Rp 1.527 mn). Nilai sen dari PPN tetap tersimpan di database, hanya tidak ditampilkan, tanggal berbentuk 28 Dec 2026. Tombol batal di dialog bernama "Go back", supaya tidak tertukar dengan membatalkan dokumen. Kata cari di menu dan judul kolom impor berbahasa Indonesia tetap dikenali.
 
 ## Potongan yang dipakai ulang
 

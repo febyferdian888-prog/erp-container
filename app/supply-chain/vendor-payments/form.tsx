@@ -103,7 +103,7 @@ function Sheet({ record, bills, from }: { record?: Payment; bills: BillRow[]; fr
           required
           hint={open === undefined ? undefined : draft.amount > open + 0.5 ? <span className="text-danger">Exceeds the balance of {rupiah(open)}, so it cannot be saved yet.</span> : `Balance due before this payment: ${rupiah(open)}.`}
         >
-          <NumberInput {...num("amount")} />
+          <NumberInput money {...num("amount")} />
         </Field>
         <Field label="Payment method"><Select {...bind("method")}>{Object.entries(METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
         <Field label="Payment for" required wide><Input {...bind("description")} placeholder="Payment for BILL-2026-0001" /></Field>

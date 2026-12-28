@@ -105,7 +105,7 @@ export const priceColumn = <L extends PricedGoods>(label = "Unit price (Rp)"): L
   label,
   width: "136px",
   num: true,
-  cell: (line, put) => <NumberInput value={line.unitPrice} onValue={(unitPrice) => put({ unitPrice, subtotal: times(line.quantity, unitPrice) } as Partial<L>)} />,
+  cell: (line, put) => <NumberInput money value={line.unitPrice} onValue={(unitPrice) => put({ unitPrice, subtotal: times(line.quantity, unitPrice) } as Partial<L>)} />,
 });
 
 export const amountColumn = <L extends { subtotal: number }>(label = "Total (Rp)"): LineColumn<L> => ({

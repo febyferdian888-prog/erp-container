@@ -36,6 +36,7 @@ function humanize(key: string) {
     .join(" ");
 }
 
+const MONEY = /amount|price|subtotal|total|cost|budget|debit|credit|balance|value/i;
 const SKIP = new Set(["id", "password", "deletedAt", "updatedAt", "data", "filePath"]);
 
 function normalize(v: unknown): Cell | undefined {
@@ -399,11 +400,13 @@ export function buildWorkbook(sheets: Sheet[], meta: { title: string; by: string
       return { wch: Math.min(Math.max(longest + 2, 8), 46) };
     });
     if (ws["!ref"]) ws["!autofilter"] = { ref: ws["!ref"] };
-    // dates as yyyy-mm-dd
+    // Dates as yyyy-mm-dd, and money without decimals. The cell still holds the exact amount.
+    const money = new Set(headers.flatMap((h, i) => (MONEY.test(h) ? [XLSX.utils.encode_col(i)] : [])));
     for (const addr of Object.keys(ws)) {
       if (addr.startsWith("!")) continue;
       const cell = ws[addr] as XLSX.CellObject;
       if (cell.t === "d") cell.z = "yyyy-mm-dd";
+      else if (cell.t === "n" && money.has(addr.replace(/\d+$/, ""))) cell.z = "#,##0";
     }
     XLSX.utils.book_append_sheet(wb, ws, safeSheetName(s.name, used));
   }

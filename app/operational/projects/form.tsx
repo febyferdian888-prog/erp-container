@@ -136,7 +136,7 @@ function Sheet({ record }: { record?: Project }) {
             onChange={(soId, row) => set((d) => ({ soId, customerId: d.customerId || row?.customerId || "" }))}
           />
         </Field>
-        <Field label="Budget (Rp)"><NumberInput {...num("budget")} /></Field>
+        <Field label="Budget (Rp)"><NumberInput money {...num("budget")} /></Field>
         <Field label="Start date" required><Input {...bind("startDate")} type="date" /></Field>
         <Field label="Target completion" required><Input {...bind("targetEndDate")} type="date" /></Field>
         <Field label="Carried out by"><Select {...bind("executionMethod")}>{Object.entries(EXECUTION).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>

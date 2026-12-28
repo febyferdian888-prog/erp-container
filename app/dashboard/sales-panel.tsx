@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useParam } from "@/components/work";
-import { counted, jumlah, nominal, rupiah, rupiahShort } from "@/lib/format";
+import { counted, nominal, persen, rupiah, rupiahShort } from "@/lib/format";
 import { useLast, useRecords } from "@/lib/records";
 import { cn } from "@/lib/utils";
 
@@ -70,7 +70,7 @@ export function SalesPanel({ company }: { company: string }) {
       ) : (
         <div className={cn("sales", !answer.data && "is-stale")} aria-busy={!answer.data}>
           <div className="kpis">
-            <Kpi label="Revenue" value={rupiahShort(totals.revenue)} hint={growth === null ? counted(totals.invoiceCount, "invoice") : `${growth < 0 ? "Down" : "Up"} ${jumlah(Math.abs(growth))}% from the same ${counted(totals.comparedMonths ?? 0, "month")} of ${totals.previousYear}`} />
+            <Kpi label="Revenue" value={rupiahShort(totals.revenue)} hint={growth === null ? counted(totals.invoiceCount, "invoice") : `${growth < 0 ? "Down" : "Up"} ${persen(Math.abs(growth))} from the same ${counted(totals.comparedMonths ?? 0, "month")} of ${totals.previousYear}`} />
             <Kpi label="Orders received" value={rupiahShort(totals.orders)} hint={`${counted(totals.orderCount, "Sales Order")}`} />
             <Kpi label="Average per invoice" value={rupiahShort(totals.averageInvoice)} hint={counted(totals.invoiceCount, "invoice")} />
           </div>
@@ -104,7 +104,7 @@ export function SalesPanel({ company }: { company: string }) {
             </div>
             <div className="min-w-0">
               <h3 className="sec-title mb-3">Top customers</h3>
-              {topCustomers.length ? <BarList format={rupiahShort} rows={topCustomers.map((c) => ({ key: c.name, label: c.name, value: c.revenue, note: `${jumlah(c.share)}% of revenue` }))} /> : <p className="sec-note">No invoices were issued in this period.</p>}
+              {topCustomers.length ? <BarList format={rupiahShort} rows={topCustomers.map((c) => ({ key: c.name, label: c.name, value: c.revenue, note: `${persen(c.share)} of revenue` }))} /> : <p className="sec-note">No invoices were issued in this period.</p>}
             </div>
           </div>
         </div>

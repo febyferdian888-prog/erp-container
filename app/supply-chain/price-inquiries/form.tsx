@@ -313,7 +313,7 @@ function Offer({ line, put, vendor, row, low, rivals }: CellProps & { vendor: Ve
   }
   return (
     <div className="offer" data-chosen={chosen ? "" : undefined}>
-      <NumberInput blank value={quote.price} onValue={(price) => change({ price })} placeholder="Unit price" aria-label={`${vendor.name} price, line ${row}`} />
+      <NumberInput money blank value={quote.price} onValue={(price) => change({ price })} placeholder="Unit price" aria-label={`${vendor.name} price, line ${row}`} />
       {quote.price > 0 && (
         <>
           <label className="offer-lead">Delivery <Input inputMode="numeric" maxLength={3} value={quote.lead} placeholder="?" onChange={(e) => change({ lead: e.target.value.replace(/\D/g, "") })} aria-label={`${vendor.name} delivery time in days, line ${row}`} /> days</label>

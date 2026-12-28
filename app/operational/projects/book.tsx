@@ -11,7 +11,7 @@ import { SheetSkeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs } from "@/components/ui/tabs";
-import { counted, isoDate, jumlah, rupiah, tanggal } from "@/lib/format";
+import { counted, isoDate, jumlah, persen, rupiah, tanggal } from "@/lib/format";
 import { EXPENSE, word } from "@/lib/labels";
 import type { ProjectFinancials } from "@/lib/project-money";
 import { send, useRecords } from "@/lib/records";
@@ -163,14 +163,14 @@ function Cost({ url, data, mayEdit }: PartProps) {
               {f.estimatedCostToComplete === null ? <span className="text-ink-2">Not filled in</span> : rupiah(f.estimatedCostToComplete)}
             </Row>
             <Row sum label="Estimated total cost">{f.estimatedFinalCost === null ? unknown : rupiah(f.estimatedFinalCost)}</Row>
-            <Row sum label="Estimated margin">{f.estimatedMargin === null ? unknown : <span className={f.estimatedMargin < 0 ? "text-danger" : undefined}>{rupiah(f.estimatedMargin)} ({jumlah(f.estimatedMarginPercent)}%)</span>}</Row>
+            <Row sum label="Estimated margin">{f.estimatedMargin === null ? unknown : <span className={f.estimatedMargin < 0 ? "text-danger" : undefined}>{rupiah(f.estimatedMargin)} ({persen(f.estimatedMarginPercent)})</span>}</Row>
           </tbody>
         </table>
         {edit && (
           <Entry note="" add="" open url={`${url}/overview`} method="PATCH" blank={{ estimatedCostToComplete: f.estimatedCostToComplete ?? 0, note: data.estimatedCostNote ?? "" }} done="Cost estimate saved" onClose={() => setEdit(false)}>
             {(draft, set) => (
               <>
-                <Field label="Remaining cost (Rp)" required><NumberInput autoFocus value={draft.estimatedCostToComplete} onValue={(estimatedCostToComplete) => set({ estimatedCostToComplete })} /></Field>
+                <Field label="Remaining cost (Rp)" required><NumberInput money autoFocus value={draft.estimatedCostToComplete} onValue={(estimatedCostToComplete) => set({ estimatedCostToComplete })} /></Field>
                 <Field label="Basis of the estimate"><Input value={draft.note} onChange={(e) => set({ note: e.target.value })} /></Field>
               </>
             )}
@@ -232,8 +232,8 @@ function Changes({ url, data, mayEdit }: PartProps) {
           {(draft, set) => (
             <>
               <Field label="Change" required wide><Input autoFocus value={draft.title} placeholder="Add 2 side doors" onChange={(e) => set({ title: e.target.value })} /></Field>
-              <Field label="Contract value (Rp)" hint="Use a minus sign for a reduction."><NumberInput min={-Infinity} value={draft.valueImpact} onValue={(valueImpact) => set({ valueImpact })} /></Field>
-              <Field label="Budget (Rp)"><NumberInput min={-Infinity} value={draft.budgetImpact} onValue={(budgetImpact) => set({ budgetImpact })} /></Field>
+              <Field label="Contract value (Rp)" hint="Use a minus sign for a reduction."><NumberInput money min={-Infinity} value={draft.valueImpact} onValue={(valueImpact) => set({ valueImpact })} /></Field>
+              <Field label="Budget (Rp)"><NumberInput money min={-Infinity} value={draft.budgetImpact} onValue={(budgetImpact) => set({ budgetImpact })} /></Field>
               <Field label="Description" wide><Textarea rows={2} value={draft.description} onChange={(e) => set({ description: e.target.value })} /></Field>
             </>
           )}

@@ -97,7 +97,7 @@ export function FollowUp({ of, people, onClose }: { of: Receivable; people: stri
             {draft.type === "payment_promise" && (
               <>
                 <Field label="Promised for"><Input type="date" value={draft.promiseDate} onChange={(e) => set({ promiseDate: e.target.value })} /></Field>
-                <Field label="Amount (Rp)"><NumberInput value={draft.promiseAmount} blank placeholder="Full balance due" onValue={(promiseAmount) => set({ promiseAmount })} /></Field>
+                <Field label="Amount (Rp)"><NumberInput money value={draft.promiseAmount} blank placeholder="Full balance due" onValue={(promiseAmount) => set({ promiseAmount })} /></Field>
               </>
             )}
             <Field label="Next follow-up"><Input type="date" value={draft.nextFollowUpAt} onChange={(e) => set({ nextFollowUpAt: e.target.value })} /></Field>
