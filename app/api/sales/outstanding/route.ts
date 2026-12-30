@@ -6,7 +6,7 @@ import { billedOf, dpAmount, nextKind } from "@/lib/billing";
 import { daysPast, isPast } from "@/lib/due";
 import { percentOf } from "@/lib/format";
 import { guard } from "@/lib/rbac";
-import { ISSUED } from "@/lib/stock-check";
+import { ISSUED, serviceCheck } from "@/lib/stock-check";
 import { loadBilling } from "@/lib/order-billing";
 import { loadSoProgress } from "@/lib/so-progress";
 
@@ -68,28 +68,37 @@ export async function GET() {
     const orders = await prisma.salesOrder.findMany({
       where: { companyId: { in: companyIds }, deletedAt: null, status: { not: "cancelled" } },
       select: {
-        id: true, flow: true, billing: true, dpPercent: true, status: true, soNumber: true, poNumber: true, poDate: true, deliveryDate: true, deliveryDebtAt: true, deliveryDebtNote: true,
+        id: true, companyId: true, flow: true, billing: true, dpPercent: true, status: true, soNumber: true, poNumber: true, poDate: true, deliveryDate: true, deliveryDebtAt: true, deliveryDebtNote: true,
         customer: { select: { name: true } },
         items: { select: { id: true, lineNumber: true, partNumber: true, description: true, quantity: true, unit: true, subtotal: true }, orderBy: { lineNumber: "asc" } },
-        deliveries: { where: ISSUED, select: { items: { select: { partNumber: true, description: true, quantity: true } } } },
+        deliveries: { where: ISSUED, select: { items: { select: { soItemId: true, partNumber: true, description: true, quantity: true } } } },
         invoices: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true, kind: true, status: true, totalAmount: true } },
       },
       orderBy: { poDate: "asc" },
     });
     const ids = orders.map((o) => o.id);
-    const [progress, billing] = await Promise.all([loadSoProgress(prisma, ids), loadBilling(prisma, ids)]);
+    const [progress, billing, isService] = await Promise.all([loadSoProgress(prisma, ids), loadBilling(prisma, ids), serviceCheck(prisma, companyIds)]);
 
     const open = orders.filter((o) => progress[o.id]?.key !== "done");
 
     const deliveryAll = open
       .map((o) => {
+        // The link to the order line comes first: the customer's papers may use another part number.
         const pool = new Map<string, number>();
-        for (const d of o.deliveries) for (const di of d.items) pool.set(keyOf(di.partNumber, di.description), (pool.get(keyOf(di.partNumber, di.description)) ?? 0) + Number(di.quantity));
-        const lines = o.items.map((i) => {
+        const linked = new Map<string, number>();
+        const mine = new Set(o.items.map((i) => i.id));
+        for (const di of o.deliveries.flatMap((d) => d.items)) {
+          const [map, k] = di.soItemId && mine.has(di.soItemId) ? [linked, di.soItemId] : [pool, keyOf(di.partNumber, di.description)];
+          map.set(k, (map.get(k) ?? 0) + Number(di.quantity));
+        }
+        const goods = o.flow === null ? o.items.filter((i) => !isService(o.companyId, i.partNumber)) : o.items;
+        const lines = goods.map((i) => {
           const k = keyOf(i.partNumber, i.description);
           const ordered = Number(i.quantity);
-          const take = Math.min(pool.get(k) ?? 0, ordered);
-          pool.set(k, (pool.get(k) ?? 0) - take);
+          const own = Math.min(linked.get(i.id) ?? 0, ordered);
+          const loose = Math.min(pool.get(k) ?? 0, ordered - own);
+          pool.set(k, (pool.get(k) ?? 0) - loose);
+          const take = own + loose;
           return { description: i.description, partNumber: i.partNumber, unit: i.unit, ordered, delivered: take, remaining: ordered - take };
         });
         return { o, lines };

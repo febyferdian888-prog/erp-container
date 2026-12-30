@@ -2,7 +2,7 @@ import { loadSoCoverage } from "./so-procurement";
 import type { Prisma } from "@prisma/client";
 import { counted } from "@/lib/format";
 import { loadBilling } from "./order-billing";
-import { ISSUED, loadOrderStock, type LineStock, type OrderStock } from "./stock-check";
+import { ISSUED, loadOrderStock, serviceCheck, type LineStock, type OrderStock } from "./stock-check";
 
 export type SoProgressTone = "slate" | "indigo" | "amber" | "blue" | "green" | "red";
 
@@ -56,7 +56,8 @@ export function deriveSoProgress(f: SoProgressFacts): SoProgress {
 
   if (f.goods) return deriveCurrent(f, f.goods);
 
-  const fullyDelivered = f.hasDelivery && f.deliveredQty >= f.orderedQty;
+  // An order for services only has nothing to put on a delivery order.
+  const fullyDelivered = (f.hasDelivery || f.orderedQty === 0) && f.deliveredQty >= f.orderedQty;
 
   if (f.hasInvoice && fullyDelivered) return { key: "done", label: "Completed", tone: "green" };
   if (f.hasInvoice && f.deliveryDebt) return { key: "delivery_debt", label: "Back order (already invoiced)", tone: "amber" };
@@ -90,11 +91,11 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
   const [orders, deliveries, billing, pos] = await Promise.all([
     db.salesOrder.findMany({
       where: { id: { in: soIds } },
-      select: { id: true, companyId: true, flow: true, status: true, procurementSkippedAt: true, deliveryDebtAt: true, items: { select: { quantity: true } } },
+      select: { id: true, companyId: true, flow: true, status: true, procurementSkippedAt: true, deliveryDebtAt: true, items: { select: { id: true, partNumber: true, quantity: true } } },
     }),
     db.delivery.findMany({
       where: { ...ISSUED, soId: { in: soIds } },
-      select: { soId: true, status: true, items: { select: { quantity: true } } },
+      select: { soId: true, status: true, items: { select: { soItemId: true, partNumber: true, quantity: true } } },
     }),
     loadBilling(db, soIds),
     db.purchaseOrder.findMany({
@@ -107,6 +108,7 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
     }),
   ]);
 
+  const isService = await serviceCheck(db, [...new Set(orders.map((o) => o.companyId))]);
   const current = orders.filter((o) => o.flow !== null);
   const stock: Record<string, OrderStock> = {};
   for (const companyId of new Set(current.map((o) => o.companyId))) {
@@ -118,14 +120,17 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
   for (const o of orders) {
     const lines = stock[o.id]?.lines;
     const myDeliveries = deliveries.filter((d) => d.soId === o.id);
+    // Older orders never wait for a delivery order for their services. Current ones list services on it.
+    const services = new Set(o.flow === null ? o.items.filter((i) => isService(o.companyId, i.partNumber)).map((i) => i.id) : []);
+    const isGoods = (i: { soItemId: string | null; partNumber: string | null }) => (i.soItemId ? !services.has(i.soItemId) : !services.size || !isService(o.companyId, i.partNumber));
     const poStatuses = pos
       .filter((p) => p.soId === o.id || p.sources.some((s) => s.soId === o.id))
       .map((p) => p.status);
     out[o.id] = deriveSoProgress({
       status: o.status,
       procurementSkipped: !!o.procurementSkippedAt,
-      orderedQty: o.items.reduce((s, i) => s + Number(i.quantity), 0),
-      deliveredQty: myDeliveries.reduce((s, d) => s + d.items.reduce((a, i) => a + Number(i.quantity), 0), 0),
+      orderedQty: o.items.filter((i) => !services.has(i.id)).reduce((s, i) => s + Number(i.quantity), 0),
+      deliveredQty: myDeliveries.reduce((s, d) => s + d.items.filter(isGoods).reduce((a, i) => a + Number(i.quantity), 0), 0),
       hasDelivery: myDeliveries.length > 0,
       hasInvoice: billing[o.id].closed,
       hold: billing[o.id].hold?.what,

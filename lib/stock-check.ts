@@ -24,6 +24,13 @@ export async function onHandByPart(db: Db, companyId: string, parts: (string | n
   return out;
 }
 
+/** Tells the services of a company from its goods, by part number. */
+export async function serviceCheck(db: Db, companyIds: string[]) {
+  const services = await db.product.findMany({ where: { companyId: { in: companyIds }, deletedAt: null, itemType: "service" }, select: { companyId: true, sku: true } });
+  const known = new Set(services.map((p) => `${p.companyId} ${key(p.sku)}`));
+  return (companyId: string, partNumber: string | null) => known.has(`${companyId} ${key(partNumber)}`);
+}
+
 export interface LineStock {
   id: string;
   lineNumber: number;
