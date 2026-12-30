@@ -35,7 +35,7 @@ interface Delivery {
   customerId: string;
   customer: { name: string };
   soId: string | null;
-  salesOrder: { soNumber: string } | null;
+  salesOrder: { soNumber: string; billing: string } | null;
   invoiceId: string | null;
   warehouseId: string | null;
   deliveryDate: string;
@@ -167,6 +167,7 @@ function Sheet({ record, order, stock, place }: { record?: Delivery; order?: Ord
     },
   });
   const { draft, set, setError, bind, pick, act, step, busy } = form;
+  const source = useFlow("SalesOrder", record ? undefined : draft.soId || undefined);
   const status = record?.status ?? "draft";
   const next = old ? NEXT[status] : undefined;
   const planned = status === "draft";
@@ -214,8 +215,8 @@ function Sheet({ record, order, stock, place }: { record?: Delivery; order?: Ord
       type="Delivery"
       files
       status={{ kind: "Delivery", value: status, onMove: old ? ((to) => act({ status: to }, "Delivery order stage updated")) : undefined }}
-      notices={!old && (record ? <FlowNotes state={flow} only={planned ? ["order.goods"] : []} /> : stock?.applies && draft.lines.some((l) => (l.ready ?? 0) < (l.left ?? 0)) && !stock.waived && <p className="note" data-tone="warning">Part of this order is not in the warehouse yet. Ship what is ready, or request the rest from Purchasing first.</p>)}
-      follow={record && !old && status === "accepted" && mayBill && record.soId && <Button asChild><Link href={`/finance/invoices/new?soId=${record.soId}`}>Create invoice</Link></Button>}
+      notices={!old && (record ? <FlowNotes state={flow} only={planned ? ["order.payment", "order.goods"] : []} /> : <><FlowNotes state={source} ahead only={["order.payment"]} />{stock?.applies && draft.lines.some((l) => (l.ready ?? 0) < (l.left ?? 0)) && !stock.waived && <p className="note" data-tone="warning">Part of this order is not in the warehouse yet. Ship what is ready, or request the rest from Purchasing first.</p>}</>)}
+      follow={record && !old && status === "accepted" && mayBill && record.soId && record.salesOrder?.billing !== "cbd" && <Button asChild><Link href={`/finance/invoices/new?soId=${record.soId}`}>Create invoice</Link></Button>}
       actions={record && (
         <>
           {next && <Button type="button" disabled={!!busy} onClick={() => act({ status: next.to }, next.done)}>{next.label}</Button>}

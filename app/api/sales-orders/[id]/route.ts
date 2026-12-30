@@ -4,7 +4,10 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
-import { assertOpen, invoicingLock, lockedResponse, orderLock } from "@/lib/flow-gate";
+import { dpOf, isBilling } from "@/lib/billing";
+import { loadBilling } from "@/lib/order-billing";
+import { rupiah } from "@/lib/format";
+import { assertOpen, lockedResponse, orderLock, signedLock } from "@/lib/flow-gate";
 
 export async function GET(
   req: NextRequest,
@@ -25,7 +28,7 @@ export async function GET(
         quotation: { select: { id: true, number: true } },
         items: { orderBy: { lineNumber: "asc" } },
         deliveries: { where: { deletedAt: null }, select: { id: true, deliveryNumber: true, status: true } },
-        invoices: { where: { deletedAt: null }, select: { id: true, invoiceNumber: true, status: true } },
+        invoices: { where: { deletedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true, invoiceNumber: true, status: true, kind: true, totalAmount: true, grandTotal: true, paidAmount: true, pphAmount: true, dueDate: true } },
         purchaseRequests: { where: { deletedAt: null }, select: { id: true, requestNumber: true, status: true } },
         purchaseOrders: { where: { deletedAt: null }, select: { id: true, poNumber: true, status: true } },
         poSources: { select: { purchaseOrder: { select: { id: true, poNumber: true, status: true, deletedAt: true } } } },
@@ -65,19 +68,28 @@ export async function PUT(
     const body = await req.json();
     const { customerId, quotationId, poNumber, poDate, deliveryDate, status, notes, items } = body;
 
-    const before = await prisma.salesOrder.findFirst({ where: { id, deletedAt: null }, select: { id: true, flow: true, status: true, quotationId: true, companyId: true } });
+    const before = await prisma.salesOrder.findFirst({ where: { id, deletedAt: null }, select: { id: true, flow: true, status: true, quotationId: true, companyId: true, billing: true, dpPercent: true } });
     if (!before) return NextResponse.json({ error: "Sales order not found" }, { status: 404 });
     if (quotationId && !(await prisma.quotation.count({ where: { id: quotationId, companyId: before.companyId, deletedAt: null } }))) {
       return NextResponse.json({ error: "The chosen quotation was deleted. Choose another one." }, { status: 400 });
     }
     if (before.flow !== null && status && status !== before.status) {
-      if (status === "invoiced") assertOpen(await invoicingLock(prisma, id));
+      if (status === "invoiced") assertOpen(await signedLock(prisma, id));
       if (["partially_delivered", "delivered"].includes(status)) {
         return NextResponse.json({ error: "This stage follows from the delivery orders and the invoice, so it cannot be set by hand." }, { status: 400 });
       }
       if (before.status === "draft" && status === "confirmed") {
         assertOpen(await orderLock(prisma, { ...before, quotationId: quotationId || before.quotationId }));
       }
+    }
+
+    const billing = before.flow !== null && isBilling(body.billing) ? { billing: body.billing, dpPercent: dpOf(body) } : null;
+    const money = (await loadBilling(prisma, [id]))[id];
+    if (billing && money.billed > 0 && (billing.billing !== before.billing || billing.dpPercent !== (before.dpPercent === null ? null : Number(before.dpPercent)))) {
+      return NextResponse.json({ error: "This order already has an invoice, so the way it is billed can no longer change. Cancel or delete that invoice first." }, { status: 400 });
+    }
+    if (before.billing === "staged" && items && items.reduce((sum: number, i: any) => sum + Number(i.quantity) * Number(i.unitPrice), 0) < money.billed - 0.5) {
+      return NextResponse.json({ error: `Invoices worth ${rupiah(money.billed)} have been made for this order, so its value cannot go below that.` }, { status: 400 });
     }
 
     // Lines keep their id: vendor POs and price requests point at them.
@@ -93,6 +105,7 @@ export async function PUT(
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
         status,
         notes,
+        ...billing,
         ...(items
           ? {
               items: {

@@ -83,10 +83,10 @@ function Sheet({ order, cover }: { order: Order; cover: SoCoverage }) {
       area={["purchasing", "warehouse"]}
       relatedType="SalesOrder"
       stages={<OrderSteps progress={order.progress} />}
-      notices={active && <FlowNotes state={flow} ahead only={["order.goods"]} />}
+      notices={active && <FlowNotes state={flow} ahead only={["order.goods", "order.payment"]} />}
       follow={(
         <>
-          {mayShip && stock.data?.lines.some((l) => l.ready > l.drafted) && <Button asChild><Link href={`/sales/delivery/new?soId=${order.id}`}>Create delivery order</Link></Button>}
+          {mayShip && flow && !flow.later.some((l) => l.rule === "order.payment") && stock.data?.lines.some((l) => l.ready > l.drafted) && <Button asChild><Link href={`/sales/delivery/new?soId=${order.id}`}>Create delivery order</Link></Button>}
           {open && mayBuy && <Button asChild variant={mayShip ? "outline" : "default"}><Link href={`/supply-chain/purchase-orders/new?soId=${order.id}`}>Create vendor PO</Link></Button>}
         </>
       )}

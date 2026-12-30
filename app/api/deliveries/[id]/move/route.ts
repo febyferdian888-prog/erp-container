@@ -4,8 +4,8 @@ import { can } from "@/lib/rbac-shared";
 import { getAccess } from "@/lib/rbac";
 import { userHasCompanyAccess } from "@/lib/company-access";
 import { applyDeliveryStock, recalcSalesOrderStatus, reverseDeliveryStock, StockShortError } from "@/lib/workflow";
-import { billed } from "@/lib/delivery-lines";
-import { assertOpen, goodsLock, lockedResponse } from "@/lib/flow-gate";
+import { billed } from "@/lib/order-billing";
+import { assertOpen, goodsLock, lockedResponse, moneyLock } from "@/lib/flow-gate";
 
 const refuse = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!to || !MOVES[delivery.status]?.includes(to)) return refuse(MOVED);
 
     const undo = to === "cancelled" || to === "draft" || (to === "delivered" && delivery.status === "accepted") || (to === "in_transit" && delivery.status === "delivered");
-    if (undo && (await billed(delivery.soId))) return refuse("This order has already been invoiced, so its delivery order can no longer be taken back.");
+    if (undo && (await billed(prisma, delivery.soId))) return refuse("This order has already been invoiced, so its delivery order can no longer be taken back.");
 
     const issuing = delivery.status === "draft" && to === "in_transit";
     if (issuing && !delivery.warehouseId) return refuse("Choose the warehouse the goods leave from, then save.");
@@ -59,6 +59,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const [now] = await tx.$queryRaw<{ status: string }[]>`SELECT "status" FROM "deliveries" WHERE "id" = ${id} FOR UPDATE`;
       if (now?.status !== delivery.status) throw new MovedError();
       if (issuing) {
+        assertOpen(await moneyLock(tx, delivery.soId));
         assertOpen(await goodsLock(tx, delivery, delivery.items));
         const waiver = delivery.soId
           ? await tx.salesOrder.findFirst({ where: { id: delivery.soId }, select: { projectId: true } })

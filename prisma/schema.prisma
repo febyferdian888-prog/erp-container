@@ -567,6 +567,8 @@ model SalesOrder {
   deliveryDebtNote String?
   procurementSkippedAt DateTime? // purchasing marked this order as fulfilled without buying (e.g. from stock)
   flow Int? // set on orders raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
+  billing String @default("delivery") // delivery, cbd (invoice and payment before the goods leave), staged (down payment, terms, final); see lib/billing.ts
+  dpPercent Decimal? @db.Decimal(5, 2) // agreed down payment of a staged order; goods wait until it is paid
   deliveryDate  DateTime?
   notes         String?
   createdBy     String?
@@ -1091,6 +1093,7 @@ model Invoice {
   collectionsPic String? // email of the staff member assigned to collect this invoice (Tahap 2 AR workbench)
   validatedByName      String? // who at the customer confirmed the invoice is correct
   validatedAt          DateTime?
+  kind String @default("full") // full, dp, term, final; see lib/billing.ts
   flow Int? // set on invoices raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
   createdBy     String?
   createdAt     DateTime @default(now())

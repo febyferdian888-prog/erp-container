@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { computeInvoiceMoney, nextDocumentStatus } from "./invoice-money";
+import { billedOf, isAdvance } from "./billing";
 import { ISSUED } from "./stock-check";
 
 type Tx = Prisma.TransactionClient;
@@ -20,20 +21,23 @@ export async function recalcSalesOrderStatus(tx: Tx, soId: string | null | undef
   });
   if (!so || so.status === "cancelled") return;
 
-  const invoiceCount = await tx.invoice.count({
+  const invoices = await tx.invoice.findMany({
     where: { soId, deletedAt: null, status: { not: "cancelled" } },
+    select: { id: true, kind: true, status: true, totalAmount: true },
   });
-  if (invoiceCount > 0) {
-    if (so.status !== "invoiced") await tx.salesOrder.update({ where: { id: soId }, data: { status: "invoiced" } });
-    return;
-  }
-
   const delivered = await tx.deliveryItem.aggregate({
     _sum: { quantity: true },
     where: { delivery: { ...ISSUED, soId } },
   });
   const deliveredQty = Number(delivered._sum.quantity || 0);
   const orderedQty = so.items.reduce((s, i) => s + Number(i.quantity), 0);
+
+  // An order billed ahead still has goods to hand over after its invoice.
+  const closed = billedOf(so.billing, so.items, invoices).closed && (!isAdvance(so.billing) || deliveredQty >= orderedQty);
+  if (closed) {
+    if (so.status !== "invoiced") await tx.salesOrder.update({ where: { id: soId }, data: { status: "invoiced" } });
+    return;
+  }
 
   // A draft order with nothing shipped or billed stays draft; once a document exists it is no longer a draft.
   if (deliveredQty <= 0 && so.status === "draft") return;

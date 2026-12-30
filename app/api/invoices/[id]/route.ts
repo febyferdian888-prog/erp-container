@@ -6,8 +6,24 @@ import { recalcInvoiceStatus, recalcSalesOrderStatus } from "@/lib/workflow";
 import { getAccess, guard } from "@/lib/rbac";
 import { can } from "@/lib/rbac-shared";
 import { assertOpen, invoicingLock, lockedResponse } from "@/lib/flow-gate";
+import { billingTrouble, stagedLines, type InvoiceKind } from "@/lib/billing";
 import { parseTaxInvoiceNumber } from "@/lib/tax-invoice";
 import { itemsMissing } from "@/lib/items-sent";
+
+/** The order of an invoice with its other live invoices, to check what a change would do to them. */
+const orderOf = (soId: string, id: string) => prisma.salesOrder.findUnique({
+  where: { id: soId },
+  select: {
+    billing: true, dpPercent: true, poNumber: true, items: { orderBy: { lineNumber: "asc" } },
+    invoices: { where: { id: { not: id }, deletedAt: null, status: { not: "cancelled" } }, orderBy: { createdAt: "asc" }, select: { id: true, invoiceNumber: true, kind: true, status: true, totalAmount: true, createdAt: true } },
+  },
+});
+
+/** A down payment or term that a final invoice has already taken off can no longer change. */
+const usedBy = (kind: string, order: Awaited<ReturnType<typeof orderOf>> | null) => {
+  const last = kind === "dp" || kind === "term" ? order?.invoices.find((i) => i.kind === "final") : undefined;
+  return last && `Final invoice ${last.invoiceNumber} already takes this invoice off. Cancel or delete that one first.`;
+};
 
 export async function GET(
   req: NextRequest,
@@ -63,12 +79,32 @@ export async function PUT(
     { const refused = itemsMissing(body); if (refused) return refused; }
     const { items, invoiceDate, dueDate, ppnPercent, pphAmount, pphProofNumber, pphProofDate, taxInvoiceNumber, taxInvoiceDate, ...sent } = body;
     // The process fields have their own routes and are never taken from the form.
-    const { flow: _flow, validatedAt: _at, validatedByName: _by, paidAmount: _paid, soId: _so, companyId: _company, ...rest } = sent;
+    const { flow: _flow, validatedAt: _at, validatedByName: _by, paidAmount: _paid, soId: _so, companyId: _company, kind: _kind, amount, ...rest } = sent;
     const access = await getAccess();
     const finance = !!access && can(access.perms, ["finance"], "edit");
 
-    const lineItems = (items || []).map((item: any) => ({
-      lineNumber: item.lineNumber,
+    const kind = invoice.kind as InvoiceKind;
+    const order = invoice.soId ? await orderOf(invoice.soId, id) : null;
+    const goingBack = rest.status !== undefined && rest.status !== invoice.status && ["draft", "cancelled"].includes(rest.status);
+    if (goingBack) {
+      const refused = usedBy(kind, order);
+      if (refused) return NextResponse.json({ error: refused }, { status: 400 });
+    }
+    const staged = kind !== "full";
+    const share = Math.round(Number(amount ?? invoice.totalAmount) || 0);
+    const revived = invoice.status === "cancelled" && rest.status === "draft";
+    const editing = revived || (staged && invoice.status === "draft" && rest.status !== "cancelled");
+    if (order && editing) {
+      const refused = billingTrouble(order, kind, share, order.invoices);
+      if (refused) return NextResponse.json({ error: refused }, { status: 400 });
+    }
+    // A staged invoice is worked out from the order while it is a draft, and fixed after that.
+    const lines = !staged ? items || []
+      : order && editing ? stagedLines(kind, share, order, kind === "final" ? order.invoices : order.invoices.filter((i) => i.createdAt < invoice.createdAt))
+      : await prisma.invoiceItem.findMany({ where: { invoiceId: id }, orderBy: { lineNumber: "asc" } });
+
+    const lineItems = lines.map((item: any, index: number) => ({
+      lineNumber: item.lineNumber ?? index + 1,
       partNumber: item.partNumber,
       description: item.description,
       quantity: item.quantity,
@@ -112,7 +148,7 @@ export async function PUT(
     }
 
     if (rest.status === "sent" && invoice.status === "draft" && invoice.flow !== null) {
-      assertOpen(await invoicingLock(prisma, invoice.soId));
+      assertOpen(await invoicingLock(prisma, invoice.soId, kind));
     }
     // The customer confirmed another amount than the one now on the invoice.
     const reopened = invoice.validatedAt && (rest.status === "draft" || Math.abs(grandTotal - Number(invoice.grandTotal)) > 0.5);
@@ -179,6 +215,9 @@ export async function DELETE(
     if (!membership) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
+
+    const refused = invoice.soId && invoice.status !== "cancelled" ? usedBy(invoice.kind, await orderOf(invoice.soId, id)) : undefined;
+    if (refused) return NextResponse.json({ error: refused }, { status: 400 });
 
     await prisma.invoice.update({ where: { id }, data: { deletedAt: new Date() } });
     await recalcSalesOrderStatus(prisma, invoice.soId);

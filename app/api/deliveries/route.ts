@@ -6,6 +6,7 @@ import { formatMdaDeliveryNumber, nextDeliverySequence } from "@/lib/document-nu
 import { recalcSalesOrderStatus } from "@/lib/workflow";
 import { deliveryLines, DeliveryLineError } from "@/lib/delivery-lines";
 import { FLOW } from "@/lib/flow";
+import { assertOpen, lockedResponse, moneyLock } from "@/lib/flow-gate";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
@@ -79,13 +80,14 @@ export async function POST(req: NextRequest) {
     if (!soId) {
       return NextResponse.json({ error: "Choose the Sales Order these goods are for." }, { status: 400 });
     }
+    assertOpen(await moneyLock(prisma, soId));
     const checked = await deliveryLines(prisma, { companyId, soId }, items);
 
     const delDate = new Date(deliveryDate);
     const existingDeliveryNumbers = (
       await prisma.delivery.findMany({ where: { companyId }, select: { deliveryNumber: true } })
     ).map((d) => d.deliveryNumber);
-    const deliveryNumber = formatMdaDeliveryNumber(nextDeliverySequence(existingDeliveryNumbers, delDate), delDate);
+    const deliveryNumber = formatMdaDeliveryNumber(nextDeliverySequence(existingDeliveryNumbers), delDate);
 
     const delivery = await prisma.$transaction(async (tx) => {
       const created = await tx.delivery.create({
@@ -118,6 +120,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(delivery, { status: 201 });
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     if (error instanceof DeliveryLineError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }

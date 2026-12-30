@@ -69,13 +69,17 @@ Mengikuti "Proses Bisnis PT MDA Amanah Sejahtera" (29 Des 2026). Aturannya di `l
 |---|---|
 | Konfirmasi Sales Order | Ada quotation |
 | Pengeluaran barang | Barang tersedia di gudang (proyek fabrikasi dan jasa bebas) |
-| Invoice | Semua barang terkirim dan surat jalan ditandatangani pelanggan |
+| Invoice | Semua barang terkirim dan surat jalan ditandatangani pelanggan (kecuali order yang ditagih di muka, lihat di bawah) |
+| Surat jalan order CBD atau ber-DP | Invoice CBD lunas, atau invoice DP lunas |
 | Pengiriman PO ke vendor | Ada Purchase Request; mulai Rp 10 juta juga perlu persetujuan Owner |
 | Penerimaan pembayaran | Pelanggan sudah mengonfirmasi invoice |
 
 - Hanya dokumen dengan `flow` terisi yang terkena. Dokumen lama (`flow` kosong) tidak pernah terkunci.
 - Owner dan Admin bisa membuka satu tahap dengan alasan tertulis. Alasannya tersimpan di `stage_exceptions` dan terlihat di dokumen.
 - Warehouse memegang stok, Purchase Request, goods receipt, dan goods issue. Purchasing memegang vendor dan PO. Sales membuat invoice, Finance mengisi faktur pajak dan pembayaran.
+- Cara menagih dipilih di Sales Order (`billing`, hitungannya di `lib/billing.ts`): "After delivery" satu invoice setelah barang diterima; "Cash before delivery" satu invoice sebelum surat jalan; "Down payment and progress" beberapa invoice (DP, termin, pelunasan).
+- Invoice DP dan termin tidak boleh menghabiskan nilai order. Sisanya selalu lewat "Final invoice", yang memuat semua barang dikurangi invoice sebelumnya dan mengikuti aturan tanda tangan. PPN dihitung per invoice dari nilainya sendiri.
+- DP dan termin dicatat di akun 2300 Customer Deposits, lalu pindah ke pendapatan saat final invoice.
 - Barang yang ditolak saat diterima menjadi vendor claim dan tidak menambah stok.
 
 ## Potongan yang dipakai ulang
@@ -94,6 +98,6 @@ Halaman baru dirakit dari potongan ini, supaya semuanya berperilaku sama.
 - `lib/records.ts`, `lib/use-record-form.ts`: pengambilan data dan penyimpanan dokumen.
 - `lib/labels.ts`, `lib/status.ts`, `lib/people.ts`: kata, status, dan nama orang yang ditampilkan.
 - `lib/due.ts`: hitungan hari menurut kalender Jakarta. Jatuh tempo dihitung terlambat mulai keesokan harinya.
-- `lib/document-number.ts`: nomor dokumen, selalu satu di atas nomor tertinggi yang tercatat.
+- `lib/document-number.ts`: nomor dokumen, selalu satu di atas nomor tertinggi yang tercatat. Invoice, surat jalan, dan quotation meneruskan nomor kertas PT MDA dan tidak kembali ke 1 pada Januari. Kwitansi memakai nomor invoicenya; cicilan ditambah urutan (062-1, 062-2).
 - `lib/validity.ts`: pesan isian wajib dalam bahasa Inggris, apa pun bahasa perambannya.
 - `app/styles/`: token dan gaya, dipisah per potongan. Ukuran sentuh ada di `@media (max-width: 767px), (pointer: coarse)`.

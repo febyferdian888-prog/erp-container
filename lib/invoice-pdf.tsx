@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
 });
 
 function formatIDR(n: number): string {
-  return "Rp" + Math.round(n).toLocaleString("id-ID");
+  return (n < 0 ? "-Rp" : "Rp") + Math.abs(Math.round(n)).toLocaleString("id-ID");
 }
 
 function formatDateLong(d: string): string {

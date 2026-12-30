@@ -59,6 +59,7 @@ const MORE: Record<string, { label: string; kind: Kind }> = {
   shipmentByName: field("Shipped by"), acknowledgedByName: field("Acknowledged by"), stockApplied: field("Stock recorded", "yes"), autoCreated: field("Created automatically", "yes"),
   procurementSkippedAt: field("Procurement skipped", "date"), deliveryDebtAt: field("Back order since", "date"), deliveryDebtNote: field("Back order note"),
   issuedAt: field("Goods issued", "date"), receivedAt: field("Signed by the customer", "date"), validatedAt: field("Confirmed by the customer", "date"), validatedByName: field("Confirmed by"),
+  billing: field("Billing"), kind: field("Type"),
   returnedAt: field("Sent back", "date"), returnReference: field("Return reference"), reason: field("Reason"), minimumStock: field("Minimum level"),
   role: field("Role"), member: field("User"),
 };
@@ -153,10 +154,10 @@ export interface LogItem {
   relinked: string[];
 }
 
-/** Payments from customers (KW) and to vendors (BP) share one table; an edited row only names what changed, so its number decides. */
+/** Payments from customers (Kwitansi or KW) and to vendors (BP) share one table; an edited row only names what changed, so its number decides. */
 function paymentPage(number: string | null, of: Record<string, unknown>) {
   if (of.supplierId || number?.startsWith("BP")) return "/supply-chain/vendor-payments";
-  if (of.customerId || number?.startsWith("KW")) return "/finance/kwitansi";
+  if (of.customerId || /^KW|Kwitansi/.test(number ?? "")) return "/finance/kwitansi";
 }
 
 /** One line of the audit log in words; `names` turns user and role ids into names. */

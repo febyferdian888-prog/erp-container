@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/status-badge";
 import { Tabs } from "@/components/ui/tabs";
 import { ActButton, Fact, GoodsList, joined, useWorkTab, WorkList, WorkPage } from "@/components/work";
+import type { InvoiceKind } from "@/lib/billing";
 import { ask, askText } from "@/lib/dialog";
 import { counted, dueText, isoDate, rupiah, rupiahShort, tanggal } from "@/lib/format";
 import { change, useRecords } from "@/lib/records";
@@ -18,6 +19,7 @@ interface Shipment {
   current: boolean;
   ready: boolean; id: string; soNumber: string; customerPoNumber: string; customerName: string; deliveryDate: string | null; late: boolean; stage: string; hasDelivery: boolean; debtAt: string | null; debtNote: string | null; lines: { description: string; partNumber: string | null; unit: string | null; ordered: number; delivered: number; remaining: number }[] }
 interface Billable {
+  kind: InvoiceKind;
   signed: boolean; id: string; soNumber: string; customerPoNumber: string; customerName: string; value: number; deliveredShare: number; stage: string; poDate: string; items: Good[] }
 
 interface Work {
@@ -117,7 +119,7 @@ export default function SalesDesk() {
                   <GoodsList items={o.items} />
                 </div>
                 <Fact value={rupiah(o.value)} note={o.deliveredShare > 0 ? `${o.deliveredShare}% delivered` : "Nothing delivered yet"} />
-                {mayInvoice && o.signed && <div className="task-side"><Button asChild size="sm" variant="soft"><Link href={`/finance/invoices/new?soId=${o.id}`}>Create invoice</Link></Button></div>}
+                {mayInvoice && o.signed && <div className="task-side"><Button asChild size="sm" variant="soft"><Link href={`/finance/invoices/new?soId=${o.id}${o.kind === "full" ? "" : `&kind=${o.kind}`}`}>{o.kind === "dp" ? "Create down payment invoice" : o.kind === "final" ? "Create final invoice" : "Create invoice"}</Link></Button></div>}
               </>
             )}
           </WorkList>

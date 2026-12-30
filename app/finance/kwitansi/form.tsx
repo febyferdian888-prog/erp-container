@@ -98,7 +98,7 @@ function Sheet({ record, invoices, from }: { record?: Payment; invoices: Invoice
           <NumberInput money {...num("amount")} />
         </Field>
         <Field label="Payment method"><Select {...bind("method")}>{Object.entries(METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
-        <Field label="Payment for" required hint="Printed on the receipt." wide><Input {...bind("description")} placeholder="Down payment for quotation QT-2026-0001" /></Field>
+        <Field label="Payment for" required hint="Printed on the receipt." wide><Input {...bind("description")} placeholder="Down payment for quotation 0139/MDA/I-2027" /></Field>
         <Field label="Account or reference"><Input {...bind("bankAccount")} placeholder="Account number or transaction number" /></Field>
         <Field label="Internal notes"><Textarea {...bind("notes")} rows={2} /></Field>
       </Section>

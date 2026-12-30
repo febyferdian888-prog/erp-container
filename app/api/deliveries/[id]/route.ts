@@ -4,7 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { applyDeliveryStock, reverseDeliveryStock, recalcSalesOrderStatus, StockShortError } from "@/lib/workflow";
 import { guard } from "@/lib/rbac";
-import { billed, deliveryLines, DeliveryLineError } from "@/lib/delivery-lines";
+import { deliveryLines, DeliveryLineError } from "@/lib/delivery-lines";
+import { billed } from "@/lib/order-billing";
 import type { Delivery } from "@prisma/client";
 import { itemsMissing } from "@/lib/items-sent";
 
@@ -19,7 +20,7 @@ export async function GET(
       where: { id },
       include: {
         customer: true,
-        salesOrder: { select: { id: true, soNumber: true, poNumber: true } },
+        salesOrder: { select: { id: true, soNumber: true, poNumber: true, billing: true } },
         warehouse: { select: { name: true } },
         items: { orderBy: { lineNumber: "asc" } },
       },
@@ -161,7 +162,7 @@ export async function DELETE(
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
 
-    if (delivery.flow !== null && delivery.status !== "cancelled" && (await billed(delivery.soId))) {
+    if (delivery.flow !== null && delivery.status !== "cancelled" && (await billed(prisma, delivery.soId))) {
       return NextResponse.json({ error: "This order has already been invoiced, so its delivery order can no longer be deleted." }, { status: 400 });
     }
 

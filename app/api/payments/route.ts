@@ -4,7 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcInvoiceStatus } from "@/lib/workflow";
 import { syncJournal } from "@/lib/accounting";
-import { nextNumber } from "@/lib/document-number";
+import { nextReceiptNumber } from "@/lib/document-number";
+import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { assertOpen, lockedResponse, paymentLock } from "@/lib/flow-gate";
 import { guard } from "@/lib/rbac";
 import { referenceCompanyId, userHasCompanyAccess } from "@/lib/company-access";
@@ -82,9 +83,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (referenceId) assertOpen(await paymentLock(prisma, await prisma.invoice.findUniqueOrThrow({ where: { id: referenceId } })));
+    const invoice = referenceId ? await prisma.invoice.findUniqueOrThrow({ where: { id: referenceId } }) : null;
+    if (invoice) assertOpen(await paymentLock(prisma, invoice));
 
-    const paymentNumber = await nextNumber(prisma, "KW", companyId);
+    const settles = !!invoice && amountNum >= computeInvoiceMoney(invoice).balanceDue - 0.5;
+    const paymentNumber = await nextReceiptNumber(prisma, companyId, invoice, settles);
 
     const payment = await prisma.$transaction(async (tx) => {
       const created = await tx.payment.create({

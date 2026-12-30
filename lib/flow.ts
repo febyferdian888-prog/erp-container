@@ -7,7 +7,7 @@
  */
 export const FLOW = 1;
 
-export type RuleKey = "order.quotation" | "order.goods" | "order.delivery" | "po.request" | "invoice.validation";
+export type RuleKey = "order.quotation" | "order.goods" | "order.delivery" | "order.payment" | "po.request" | "invoice.validation";
 
 export interface Rule {
   /** The kind of document an exception is written on. */
@@ -20,6 +20,7 @@ export const RULES: Record<RuleKey, Rule> = {
   "order.quotation": { type: "SalesOrder", allows: "Confirm this Sales Order without a quotation" },
   "order.goods": { type: "SalesOrder", allows: "Issue goods for this order without stock or a goods receipt" },
   "order.delivery": { type: "SalesOrder", allows: "Invoice this order before the customer has signed for all goods" },
+  "order.payment": { type: "SalesOrder", allows: "Ship this order before the customer has paid" },
   "po.request": { type: "PurchaseOrder", allows: "Send this PO without a Purchase Request" },
   "invoice.validation": { type: "Invoice", allows: "Record a payment before the customer has confirmed the invoice" },
 };

@@ -5,6 +5,8 @@ import { counted } from "@/lib/format";
 
 const TERMS = [
   { value: "Cash", label: "Cash", note: "2 days after invoice" },
+  { value: "CBD", label: "CBD", note: "Cash before delivery" },
+  { value: "DP 30%", label: "DP 30%", note: "Balance after delivery" },
   ...[7, 14, 30, 45, 60].map((d) => ({ value: `N${d}`, label: `N${d}`, note: `${counted(d, "day")} after invoice` })),
 ];
 

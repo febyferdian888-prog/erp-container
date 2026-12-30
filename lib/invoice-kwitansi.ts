@@ -1,6 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { KwitansiPdfDocument, KwitansiPdfData } from "./kwitansi-pdf";
+import { kwitansiNumberFor } from "./document-number";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -8,10 +9,6 @@ type Db = PrismaClient | Prisma.TransactionClient;
 // pre-issued receipt for the cash the customer will transfer (grand total less any
 // PPh they withhold); it does not record a payment — that only happens when finance
 // approves a payment report.
-export function kwitansiNumberFor(invoiceNumber: string) {
-  return /INV/i.test(invoiceNumber) ? invoiceNumber.replace(/INV/i, "KWT") : `KWT-${invoiceNumber}`;
-}
-
 export async function renderInvoiceKwitansi(db: Db, invoiceId: string) {
   const invoice = await db.invoice.findUnique({
     where: { id: invoiceId },

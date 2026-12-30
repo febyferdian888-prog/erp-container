@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAccess, guard } from "@/lib/rbac";
 import { userHasCompanyAccess } from "@/lib/company-access";
 import { EXCEPTION_ROLES, isRule, RULES, type FlowState, type Lock } from "@/lib/flow";
-import { goodsLock, invoicingLock, orderLock, paymentLock, purchaseLock, stockLock } from "@/lib/flow-gate";
+import { loadBilling } from "@/lib/order-billing";
+import type { InvoiceKind } from "@/lib/billing";
+import { goodsLock, invoicingLock, moneyLock, orderLock, paymentLock, purchaseLock, stockLock } from "@/lib/flow-gate";
 
 const NONE: FlowState = { applies: false, locks: [], later: [], exceptions: [] };
 
@@ -14,11 +16,11 @@ async function inspect(type: string, id: string): Promise<{ companyId: string; f
     if (!so) return null;
     const current = so.flow !== null && so.status !== "cancelled";
     const ahead = current && so.status !== "draft";
-    const invoiced = ahead && (await prisma.invoice.count({ where: { soId: id, deletedAt: null, status: { not: "cancelled" } } })) > 0;
+    const invoiced = ahead && (await loadBilling(prisma, [id]))[id].closed;
     return {
       companyId: so.companyId, flow: so.flow, on: [so.id],
       locks: so.status === "draft" ? [await orderLock(prisma, so)] : [],
-      later: ahead ? [await stockLock(prisma, so), invoiced ? null : await invoicingLock(prisma, id)] : [],
+      later: ahead ? [await stockLock(prisma, so), await moneyLock(prisma, id), invoiced ? null : await invoicingLock(prisma, id, "final")] : [],
     };
   }
   if (type === "PurchaseOrder") {
@@ -29,12 +31,12 @@ async function inspect(type: string, id: string): Promise<{ companyId: string; f
   if (type === "Delivery") {
     const d = await prisma.delivery.findFirst({ where: { id, deletedAt: null }, select: { id: true, companyId: true, flow: true, soId: true, status: true, items: { select: { soItemId: true, quantity: true } } } });
     if (!d) return null;
-    return { companyId: d.companyId, flow: d.flow, on: d.soId ? [d.soId] : [], locks: d.flow !== null && d.status === "draft" ? [await goodsLock(prisma, d, d.items)] : [] };
+    return { companyId: d.companyId, flow: d.flow, on: d.soId ? [d.soId] : [], locks: d.flow !== null && d.status === "draft" ? [await moneyLock(prisma, d.soId), await goodsLock(prisma, d, d.items)] : [] };
   }
   if (type === "Invoice") {
-    const inv = await prisma.invoice.findFirst({ where: { id, deletedAt: null }, select: { id: true, companyId: true, flow: true, soId: true, invoiceNumber: true, validatedAt: true, status: true } });
+    const inv = await prisma.invoice.findFirst({ where: { id, deletedAt: null }, select: { id: true, companyId: true, flow: true, soId: true, invoiceNumber: true, kind: true, validatedAt: true, status: true } });
     if (!inv) return null;
-    const locks = inv.flow === null ? [] : inv.status === "draft" ? [await invoicingLock(prisma, inv.soId)] : ["sent", "partial_paid", "overdue"].includes(inv.status) ? [await paymentLock(prisma, inv)] : [];
+    const locks = inv.flow === null ? [] : inv.status === "draft" ? [await invoicingLock(prisma, inv.soId, inv.kind as InvoiceKind)] : ["sent", "partial_paid", "overdue"].includes(inv.status) ? [await paymentLock(prisma, inv)] : [];
     return { companyId: inv.companyId, flow: inv.flow, on: inv.soId ? [inv.id, inv.soId] : [inv.id], locks };
   }
   return null;

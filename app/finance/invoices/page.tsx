@@ -3,6 +3,7 @@
 import { FileDown } from "lucide-react";
 import { DataView, type Column, type StatusSource } from "@/components/data-view";
 import { counted, rupiahShort } from "@/lib/format";
+import { INVOICE_KIND, type InvoiceKind } from "@/lib/billing";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { REMOVAL } from "@/lib/removal";
 
@@ -12,6 +13,7 @@ interface Invoice {
   customer: { name: string };
   invoiceDate: string;
   dueDate: string | null;
+  kind: InvoiceKind;
   status: string;
   grandTotal: number;
   paidAmount: number;
@@ -49,6 +51,7 @@ const columns: Column<Invoice>[] = [
   { key: "customer", label: "Customer", value: (i) => i.customer.name, grow: true },
   { key: "date", label: "Date", kind: "date", value: (i) => i.invoiceDate },
   { key: "due", label: "Due date", kind: "date", value: (i) => i.dueDate },
+  { key: "kind", label: "Type", value: (i) => INVOICE_KIND[i.kind], muted: true, from: "xl" },
   { key: "tax", label: "Tax invoice", value: (i) => i.taxInvoiceNumber || (noTaxNumber(i) ? "None yet" : ""), muted: true, from: "lg" },
   { key: "total", label: "Total", kind: "money", value: (i) => i.grandTotal, sum: true },
   { key: "balance", label: "Balance", kind: "money", value: balance, sum: true },

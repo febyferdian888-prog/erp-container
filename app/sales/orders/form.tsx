@@ -5,16 +5,19 @@ import { useSearchParams } from "next/navigation";
 import { Ban, CheckCheck, RotateCcw } from "lucide-react";
 import { useCanEdit } from "@/components/permissions";
 import { CustomerPicker } from "@/components/pickers";
-import { Field, Lines, Loaded, OrderSteps, RecordPage, Section, Totals, Value } from "@/components/record";
+import { Field, Lines, Loaded, OrderSteps, RecordPage, Section, Totals, Value, type LineColumn } from "@/components/record";
 import { FlowNotes, useFlow } from "@/components/record/flow";
 import { StockCheck, useOrderStock } from "@/components/record/stock-check";
 import { amountColumn, lineTrouble, nameColumn, newPriced, partColumn, priceColumn, pricedOf, quantityColumn, sumOf, unitColumn, type PricedGoods } from "@/components/record/goods";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Picker } from "@/components/ui/picker";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { billedOf, billingFrom, BILLING, dpAmount, INVOICE_KIND, isAdvance, nextKind, type Billing, type InvoiceKind } from "@/lib/billing";
 import { ask } from "@/lib/dialog";
-import { isoDate, tanggal } from "@/lib/format";
+import { isoDate, nominal, rupiah, tanggal } from "@/lib/format";
+import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { request, useChoices, useRecords } from "@/lib/records";
 import { REMOVAL } from "@/lib/removal";
 import { useRecordForm } from "@/lib/use-record-form";
@@ -48,9 +51,32 @@ interface Order {
   items: Item[];
   purchaseRequests: { id: string; requestNumber: string; status: string }[];
   deliveries: { status: string }[];
-  invoices: { status: string }[];
+  billing: Billing;
+  dpPercent: string | null;
+  /** Left out for people who do not see selling prices. */
+  invoices?: OrderInvoice[];
   progress: { key: string; label: string };
 }
+
+interface OrderInvoice {
+  id: string;
+  invoiceNumber: string;
+  kind: InvoiceKind;
+  status: string;
+  totalAmount: string;
+  grandTotal: string;
+  paidAmount: string;
+  pphAmount: string;
+  dueDate: string | null;
+}
+
+const INVOICES: LineColumn<OrderInvoice>[] = [
+  { label: "Invoice", full: true, cell: (i) => <span className="cell block"><Link className="link" href={`/finance/invoices/${i.id}`}>{i.invoiceNumber}</Link></span> },
+  { label: "Type", width: "150px", cell: (i) => <span className="cell block">{INVOICE_KIND[i.kind]}</span> },
+  { label: "Before PPN (Rp)", width: "136px", num: true, cell: (i) => <span className="cell block">{nominal(Number(i.totalAmount))}</span> },
+  { label: "Balance (Rp)", width: "136px", num: true, cell: (i) => <span className="cell block">{nominal(computeInvoiceMoney(i).balanceDue)}</span> },
+  { label: "Status", width: "130px", cell: (i) => <span className="cell block"><StatusBadge kind="Invoice" status={i.status} /></span> },
+];
 
 interface QuotationRow {
   id: string;
@@ -64,6 +90,7 @@ interface QuotationRow {
 interface Quotation {
   id: string;
   customerId: string;
+  paymentTerms: string | null;
   items: Item[];
 }
 
@@ -75,7 +102,7 @@ interface Line extends PricedGoods {
 
 const blank = (): Line => ({ ...newPriced, notes: "" });
 const COLUMNS = [partColumn<Line>(), nameColumn<Line>({ key: "notes", label: "Note" }), quantityColumn<Line>(), unitColumn<Line>(), priceColumn<Line>(), amountColumn<Line>()];
-const fromQuotation = (q: Quotation) => ({ customerId: q.customerId, lines: q.items.map((i): Line => ({ ...pricedOf(i), notes: "" })) });
+const fromQuotation = (q: Quotation) => ({ ...billingFrom(q.paymentTerms), customerId: q.customerId, lines: q.items.map((i): Line => ({ ...pricedOf(i), notes: "" })) });
 
 export function SalesOrderForm({ id }: { id?: string }) {
   const quotationId = useSearchParams().get("quotationId");
@@ -106,13 +133,15 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
       poDate: isoDate(o?.poDate ?? new Date()),
       deliveryDate: o?.deliveryDate ? isoDate(o.deliveryDate) : "",
       notes: o?.notes ?? "",
+      billing: (o?.billing ?? "delivery") as Billing,
+      dpPercent: Number(o?.dpPercent ?? 0),
       lines: o ? o.items.map((i): Line => ({ ...pricedOf(i), id: i.id, notes: i.notes ?? "" })) : [blank()],
       ...(quotation && fromQuotation(quotation)),
     }),
     body: ({ lines, quotationId, ...d }) => ({ ...d, deliveryDate: d.deliveryDate || null, ...(linking ? { quotationId: quotationId || null } : {}), items: lines }),
     check: (d) => (!d.customerId ? "Choose the customer first." : lineTrouble(d.lines, { part: !record })),
   });
-  const { draft, set, setError, bind, pick, act } = form;
+  const { draft, set, setError, bind, pick, num, act } = form;
 
   const copyQuotation = async (quotationId: string) => {
     set({ quotationId });
@@ -128,10 +157,16 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
   const cancelled = record?.status === "cancelled";
   const ready = !!stock.data?.lines.some((l) => l.ready > l.drafted);
   const shipped = !!record?.deliveries.some((d) => d.status !== "cancelled");
-  const billed = !!record?.invoices.some((i) => i.status !== "cancelled");
+  const invoices = record?.invoices?.filter((i) => i.status !== "cancelled") ?? [];
+  const billed = invoices.length > 0;
+  const advance = !!record && isAdvance(record.billing);
+  const bill = record && billedOf(record.billing, record.items, invoices);
+  const held = !flow || flow.later.some((l) => l.rule === "order.payment");
   const step = record?.progress.key ?? "";
   const buying = old && mayBuy && (step === "needs_purchasing" || step === "partial_purchasing");
   const total = sumOf(draft.lines);
+  const next = record && record.billing === "staged" ? nextKind(record, invoices, step === "waiting_invoice") : "full";
+  const mayInvoice = !old && !planned && mayBill && !!record?.invoices && !bill?.closed && (advance || step === "waiting_invoice");
 
   const closeByHand = async () => {
     const yes = await ask({
@@ -162,17 +197,17 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
       type="SalesOrder"
       files
       stages={record && <OrderSteps progress={record.progress} />}
-      notices={record && !old && !cancelled && <FlowNotes state={flow} ahead={!planned} only={planned ? ["order.quotation"] : billed ? [] : ["order.goods"]} />}
+      notices={record && !old && !cancelled && <FlowNotes state={flow} ahead={!planned} only={planned ? ["order.quotation"] : advance ? ["order.payment", "order.goods"] : billed ? [] : ["order.goods"]} />}
       follow={record && !cancelled && (
         <>
-          {!old && !planned && mayShip && ready && <Button asChild><Link href={`/sales/delivery/new?soId=${record.id}`}>Create delivery order</Link></Button>}
-          {!old && !planned && mayBill && !billed && step === "waiting_invoice" && <Button asChild><Link href={`/finance/invoices/new?soId=${record.id}`}>Create invoice</Link></Button>}
+          {!old && !planned && mayShip && ready && !held && <Button asChild><Link href={`/sales/delivery/new?soId=${record.id}`}>Create delivery order</Link></Button>}
+          {mayInvoice && <Button asChild variant={next === "term" ? "outline" : "default"}><Link href={`/finance/invoices/new?soId=${record.id}${next === "full" ? "" : `&kind=${next}`}`}>{next === "full" ? "Create invoice" : `Create ${INVOICE_KIND[next].toLowerCase()}${next === "dp" ? " invoice" : ""}`}</Link></Button>}
           {old && !billed && mayBill && step !== "done" && <Button asChild variant={step === "waiting_invoice" ? "default" : "outline"}><Link href={`/finance/invoices/new?soId=${record.id}`}>Create invoice</Link></Button>}
         </>
       )}
       actions={record && !cancelled && (
         <>
-          {!old && planned && <Button type="button" disabled={!!form.busy} onClick={() => act({ status: "confirmed" }, "Order confirmed, Warehouse can check the stock")}>Confirm order</Button>}
+          {!old && planned && <Button type="button" disabled={!!form.busy} onClick={() => act({ status: "confirmed" }, draft.billing === "cbd" ? "Order confirmed, the invoice can be made now" : "Order confirmed, Warehouse can check the stock")}>Confirm order</Button>}
           {buying && <Button asChild><Link href={`/supply-chain/purchase-orders/new?soId=${record.id}`}>Create vendor PO</Link></Button>}
           {old && !shipped && step !== "done" && <Button asChild variant={buying ? "outline" : "default"}><Link href={`/sales/delivery/new?soId=${record.id}`}>Create delivery order</Link></Button>}
         </>
@@ -202,11 +237,26 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
         <Field label="Customer PO" required hint={record ? undefined : "The PO file can be attached after saving."}><Input {...bind("poNumber")} placeholder="PO number from the customer" /></Field>
         <Field label="PO date" required><Input {...bind("poDate")} type="date" /></Field>
         <Field label="Requested arrival"><Input {...bind("deliveryDate")} type="date" /></Field>
+        {!old && (
+          <Field label="Billing" required hint={billed ? "Fixed, because this order already has an invoice." : BILLING[draft.billing].note}>
+            <Picker value={draft.billing} onChange={(billing) => billing && set({ billing: billing as Billing })} choices={Object.entries(BILLING).map(([value, b]) => ({ value, label: b.label }))} disabled={billed} />
+          </Field>
+        )}
+        {!old && draft.billing === "staged" && (
+          <Field label="Down payment (%)" hint={draft.dpPercent > 0 ? `${rupiah(dpAmount({ dpPercent: draft.dpPercent, items: draft.lines }))} before PPN. Goods leave after it is paid.` : "Leave at 0 if the customer pays in progress payments only."}>
+            <NumberInput {...num("dpPercent")} max={99} readOnly={billed} />
+          </Field>
+        )}
       </Section>
       <Section title="Items ordered">
         <Lines label="Items ordered" lines={draft.lines} onChange={(lines) => set({ lines })} columns={COLUMNS} blank={blank} addLabel="Add item" />
         <Totals rows={[]} grand={["Total before PPN", total]} />
       </Section>
+      {bill && advance && (billed || bill.total > 0) && !!record?.invoices && (
+        <Section title="Invoices" note={bill.closed ? undefined : billed ? `${rupiah(bill.left)} before PPN is still to be invoiced.` : "Nothing has been invoiced yet."}>
+          {billed && <Lines label="Invoices" lines={invoices} columns={INVOICES} />}
+        </Section>
+      )}
       {record && !cancelled && <StockCheck id={record.id} stock={stock.data} />}
       {!!record?.purchaseRequests.length && <Section title="Purchase Requests"><ul className="picks">{record.purchaseRequests.map((r) => <li key={r.id} className="field-row"><Link className="link" href={`/supply-chain/purchase-requests/${r.id}`}>{r.requestNumber}</Link><StatusBadge kind="PurchaseRequest" status={r.status} /></li>)}</ul></Section>}
       <Section title="Note"><Textarea {...bind("notes")} rows={2} aria-label="Note" /></Section>

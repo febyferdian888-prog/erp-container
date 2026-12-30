@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { getAccess, guard } from "@/lib/rbac";
+import { loadBilling } from "@/lib/order-billing";
 import { loadOrderStock } from "@/lib/stock-check";
 
 /** Everything waiting for Warehouse: what to request, what can leave, what has to be signed, what runs low. */
@@ -34,13 +35,16 @@ export async function GET() {
       select: { id: true, soNumber: true, deliveryDate: true, customer: { select: { name: true } } },
       orderBy: { createdAt: "asc" },
     });
+    const billing = await loadBilling(prisma, orders.map((o) => o.id));
     const drafted = (lineId: string) => deliveries.filter((d) => d.status === "draft").flatMap((d) => d.items).filter((i) => i.soItemId === lineId).reduce((sum, i) => sum + Number(i.quantity), 0);
     const pick = (of: (l: (typeof stock)[string]["lines"][number]) => number) =>
       orders.map((o) => ({ ...o, lines: stock[o.id].lines.map((l) => ({ id: l.id, partNumber: l.partNumber, description: l.description, unit: l.unit, quantity: of(l) })).filter((l) => l.quantity > 0) })).filter((o) => o.lines.length);
 
+    const inStock = pick((l) => l.ready - drafted(l.id));
     return NextResponse.json({
       request: pick((l) => l.short),
-      ready: pick((l) => l.ready - drafted(l.id)),
+      ready: inStock.filter((o) => !billing[o.id].hold),
+      held: inStock.filter((o) => billing[o.id].hold).map((o) => ({ ...o, hold: billing[o.id].hold!.what })),
       deliveries: deliveries.map((d) => ({ ...d, items: d.items.map((i) => ({ ...i, quantity: Number(i.quantity) })) })),
       low: shelves.filter((s) => Number(s.quantity) <= Number(s.minimumStock)).map((s) => ({ ...s, quantity: Number(s.quantity), minimumStock: Number(s.minimumStock) })),
     });

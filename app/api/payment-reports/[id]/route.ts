@@ -6,7 +6,7 @@ import { paymentLock } from "@/lib/flow-gate";
 import { guard } from "@/lib/rbac";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { recalcInvoiceStatus } from "@/lib/workflow";
-import { nextNumber } from "@/lib/document-number";
+import { nextReceiptNumber } from "@/lib/document-number";
 import { syncJournal } from "@/lib/accounting";
 
 export const maxDuration = 30;
@@ -58,7 +58,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
           customerId: report.invoice.customerId,
           referenceType: "Invoice",
           referenceId: report.invoiceId,
-          paymentNumber: await nextNumber(tx, "KW", report.companyId),
+          paymentNumber: await nextReceiptNumber(tx, report.companyId, report.invoice, Number(report.amount) >= money.balanceDue - 0.5),
           paymentDate: report.paidDate,
           amount: report.amount,
           method: report.method,

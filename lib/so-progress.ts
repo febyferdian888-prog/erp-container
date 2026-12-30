@@ -1,6 +1,7 @@
 import { loadSoCoverage } from "./so-procurement";
 import type { Prisma } from "@prisma/client";
 import { counted } from "@/lib/format";
+import { loadBilling } from "./order-billing";
 import { ISSUED, loadOrderStock, type LineStock, type OrderStock } from "./stock-check";
 
 export type SoProgressTone = "slate" | "indigo" | "amber" | "blue" | "green" | "red";
@@ -23,6 +24,8 @@ export interface SoProgressFacts {
   deliveryDebt?: boolean;
   /** Orders under the current process: what is on the shelf, coming, or not asked for yet. */
   goods?: { ready: number; coming: number; short: number; shortItems: number };
+  /** Goods billed ahead that still wait for this to be paid. */
+  hold?: "invoice" | "down payment";
   /** The customer signed every delivery order that left. */
   signed?: boolean;
 }
@@ -40,6 +43,7 @@ function deriveCurrent(f: SoProgressFacts, goods: NonNullable<SoProgressFacts["g
       ? { key: "partial_purchasing", label: `${counted(goods.shortItems, "item")} not requested yet`, tone: "amber" }
       : { key: "needs_purchasing", label: "Needs a Purchase Request", tone: "slate" };
   }
+  if (f.hold && goods.coming === 0) return { key: "waiting_payment", label: f.hold === "invoice" ? "Awaiting payment" : "Awaiting down payment", tone: "amber" };
   if (goods.coming > 0) return goods.ready > 0 ? { key: "partial_received", label: "Goods partly arrived", tone: "indigo" } : { key: "waiting_vendor", label: "Awaiting vendor goods", tone: "indigo" };
   return f.hasDelivery ? { key: "partial_delivery", label: "Partly shipped, rest ready", tone: "amber" } : { key: "ready_to_ship", label: "Goods ready to ship", tone: "indigo" };
 }
@@ -83,7 +87,7 @@ type Db = Prisma.TransactionClient | import("@prisma/client").PrismaClient;
 export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<string, SoProgress>> {
   if (!soIds.length) return {};
   const coverage = await loadSoCoverage(db, soIds);
-  const [orders, deliveries, invoices, pos] = await Promise.all([
+  const [orders, deliveries, billing, pos] = await Promise.all([
     db.salesOrder.findMany({
       where: { id: { in: soIds } },
       select: { id: true, companyId: true, flow: true, status: true, procurementSkippedAt: true, deliveryDebtAt: true, items: { select: { quantity: true } } },
@@ -92,10 +96,7 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
       where: { ...ISSUED, soId: { in: soIds } },
       select: { soId: true, status: true, items: { select: { quantity: true } } },
     }),
-    db.invoice.findMany({
-      where: { soId: { in: soIds }, deletedAt: null, status: { not: "cancelled" } },
-      select: { soId: true },
-    }),
+    loadBilling(db, soIds),
     db.purchaseOrder.findMany({
       where: {
         deletedAt: null,
@@ -126,7 +127,8 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
       orderedQty: o.items.reduce((s, i) => s + Number(i.quantity), 0),
       deliveredQty: myDeliveries.reduce((s, d) => s + d.items.reduce((a, i) => a + Number(i.quantity), 0), 0),
       hasDelivery: myDeliveries.length > 0,
-      hasInvoice: invoices.some((i) => i.soId === o.id),
+      hasInvoice: billing[o.id].closed,
+      hold: billing[o.id].hold?.what,
       poStatuses,
       uncoveredItems: coverage[o.id]?.outstandingItems ?? 0,
       deliveryDebt: !!o.deliveryDebtAt,

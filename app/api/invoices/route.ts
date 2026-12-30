@@ -8,6 +8,7 @@ import { getAccess, guard } from "@/lib/rbac";
 import { can } from "@/lib/rbac-shared";
 import { FLOW } from "@/lib/flow";
 import { assertOpen, invoicingLock, lockedResponse } from "@/lib/flow-gate";
+import { billingTrouble, INVOICE_KIND, isAdvance, stagedLines, type InvoiceKind } from "@/lib/billing";
 import { dueDateFor } from "@/lib/payment-terms";
 import { renderInvoiceKwitansi } from "@/lib/invoice-kwitansi";
 
@@ -57,8 +58,9 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { companyId, customerId, soId, invoiceDate, dueDate, paymentTerms, ppnPercent, notes, items, pphAmount, pphProofNumber, pphProofDate } =
+    const { companyId, customerId, soId, invoiceDate, dueDate, paymentTerms, ppnPercent, notes, items, pphAmount, pphProofNumber, pphProofDate, amount } =
       body;
+    const kind = (body.kind ?? "full") as InvoiceKind;
 
     const membership = await prisma.userMembership.findFirst({
       where: { userId: session.user.id, companyId },
@@ -71,17 +73,21 @@ export async function POST(req: NextRequest) {
     if (!soId) {
       return NextResponse.json({ error: "Choose the Sales Order this invoice is for." }, { status: 400 });
     }
-    {
-      const dup = await prisma.invoice.findFirst({
-        where: { soId, deletedAt: null, status: { not: "cancelled" } },
-        select: { invoiceNumber: true },
-      });
-      if (dup) {
-        return NextResponse.json({ error: `This Sales Order already has invoice ${dup.invoiceNumber}. Cancel or delete it first if you want to create it again.` }, { status: 400 });
-      }
-    }
+    if (!(kind in INVOICE_KIND)) return NextResponse.json({ error: "Unknown kind of invoice" }, { status: 400 });
+    const order = await prisma.salesOrder.findFirst({
+      where: { id: soId, companyId, deletedAt: null, status: { not: "cancelled" } },
+      select: {
+        status: true, billing: true, dpPercent: true, poNumber: true, items: { orderBy: { lineNumber: "asc" } },
+        invoices: { where: { deletedAt: null, status: { not: "cancelled" } }, orderBy: { createdAt: "asc" }, select: { id: true, invoiceNumber: true, kind: true, status: true, totalAmount: true } },
+      },
+    });
+    if (!order) return NextResponse.json({ error: "This Sales Order was cancelled or deleted." }, { status: 400 });
+    const share = Math.round(Number(amount) || 0);
+    const trouble = billingTrouble(order, kind, share, order.invoices);
+    if (trouble) return NextResponse.json({ error: trouble }, { status: 400 });
+    if (isAdvance(order.billing) && order.status === "draft") return NextResponse.json({ error: "This Sales Order is still a draft. Confirm it before making the invoice." }, { status: 400 });
 
-    assertOpen(await invoicingLock(prisma, soId));
+    assertOpen(await invoicingLock(prisma, soId, kind));
 
     const termsDue = dueDateFor(String(invoiceDate || "").slice(0, 10), paymentTerms);
 
@@ -89,10 +95,12 @@ export async function POST(req: NextRequest) {
     const existingInvoiceNumbers = (
       await prisma.invoice.findMany({ where: { companyId }, select: { invoiceNumber: true } })
     ).map((i) => i.invoiceNumber);
-    const invoiceNumber = formatMdaInvoiceNumber(nextInvoiceSequence(existingInvoiceNumbers, invDate), invDate);
+    const invoiceNumber = formatMdaInvoiceNumber(nextInvoiceSequence(existingInvoiceNumbers), invDate);
 
-    const lineItems = (items || []).map((item: any) => ({
-      lineNumber: item.lineNumber,
+    // Staged invoices follow from the order and the invoices before it, not from what was sent.
+    const lines = kind === "full" ? items || [] : stagedLines(kind, share, order, order.invoices);
+    const lineItems = lines.map((item: any, index: number) => ({
+      lineNumber: item.lineNumber ?? index + 1,
       partNumber: item.partNumber,
       description: item.description,
       quantity: item.quantity,
@@ -128,6 +136,7 @@ export async function POST(req: NextRequest) {
         pphProofNumber: pphProofNumber || null,
         pphProofDate: pphProofDate ? new Date(pphProofDate) : null,
         notes,
+        kind,
         status: "draft",
         flow: FLOW,
         items: { create: lineItems },

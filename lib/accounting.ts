@@ -12,6 +12,7 @@ export const ACCOUNT = {
   AP: "2000",
   PPN_OUT: "2100",
   PPH_PAYABLE: "2110",
+  CUSTOMER_DEPOSITS: "2300",
   EQUITY: "3000",
   RETAINED: "3100",
   REVENUE: "4000",
@@ -30,6 +31,7 @@ export const DEFAULT_ACCOUNTS: { code: string; name: string; type: string }[] = 
   { code: "2100", name: "Output PPN", type: "Liability" },
   { code: "2110", name: "PPh 23 Payable", type: "Liability" },
   { code: "2200", name: "Other Payables", type: "Liability" },
+  { code: "2300", name: "Customer Deposits", type: "Liability" },
   { code: "3000", name: "Paid-in Capital", type: "Equity" },
   { code: "3100", name: "Retained Earnings", type: "Equity" },
   { code: "4000", name: "Sales Revenue", type: "Revenue" },
@@ -69,7 +71,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise<Draft | null> {
   if (sourceType === "Invoice") {
-    const inv = await db.invoice.findUnique({ where: { id: sourceId } });
+    const inv = await db.invoice.findUnique({ where: { id: sourceId }, include: { items: { select: { subtotal: true } } } });
     if (!inv || inv.deletedAt || inv.status === "draft" || inv.status === "cancelled") return null;
     const grand = Number(inv.grandTotal);
     const tax = Number(inv.taxAmount);
@@ -77,8 +79,16 @@ async function buildDraft(db: Db, sourceType: string, sourceId: string): Promise
     const pph = Math.min(Number(inv.pphAmount), grand);
     const lines: Line[] = [
       { accountCode: ACCOUNT.AR, description: `Receivable ${inv.invoiceNumber}`, debit: r2(grand - pph), credit: 0 },
-      { accountCode: ACCOUNT.REVENUE, description: `Sales ${inv.invoiceNumber}`, debit: 0, credit: r2(grand - tax) },
     ];
+    if (inv.kind === "dp" || inv.kind === "term") {
+      // Money asked for before the goods are handed over is owed back in goods, so it is not income yet.
+      lines.push({ accountCode: ACCOUNT.CUSTOMER_DEPOSITS, description: `${inv.kind === "dp" ? "Down payment" : "Progress payment"} ${inv.invoiceNumber}`, debit: 0, credit: r2(grand - tax) });
+    } else {
+      // The final invoice takes off what was billed before; that part leaves the deposits and becomes income here.
+      const earlier = inv.kind === "final" ? r2(-inv.items.reduce((sum, i) => sum + Math.min(0, Number(i.subtotal)), 0)) : 0;
+      if (earlier > 0) lines.push({ accountCode: ACCOUNT.CUSTOMER_DEPOSITS, description: `Deposits used ${inv.invoiceNumber}`, debit: earlier, credit: 0 });
+      lines.push({ accountCode: ACCOUNT.REVENUE, description: `Sales ${inv.invoiceNumber}`, debit: 0, credit: r2(grand - tax + earlier) });
+    }
     if (tax > 0) lines.push({ accountCode: ACCOUNT.PPN_OUT, description: `Output PPN ${inv.invoiceNumber}`, debit: 0, credit: tax });
     if (pph > 0) lines.splice(1, 0, { accountCode: ACCOUNT.PPH_PREPAID, description: `PPh 23 withheld by customer ${inv.invoiceNumber}`, debit: pph, credit: 0 });
     return { companyId: inv.companyId, date: inv.invoiceDate, description: `Invoice ${inv.invoiceNumber}`, lines };

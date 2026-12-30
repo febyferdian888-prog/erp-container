@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { nextNumber } from "@/lib/document-number";
+import { dpOf, isBilling } from "@/lib/billing";
 import { FLOW } from "@/lib/flow";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
         poDate: new Date(poDate),
         soNumber,
         flow: FLOW,
+        ...(isBilling(body.billing) ? { billing: body.billing, dpPercent: dpOf(body) } : {}),
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
         notes,
         createdBy: session.user.email,

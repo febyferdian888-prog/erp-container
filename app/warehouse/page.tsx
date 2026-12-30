@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCanEdit } from "@/components/permissions";
 import { Button } from "@/components/ui/button";
-import { StatusBadge } from "@/components/ui/status-badge";
+import { Badge, StatusBadge } from "@/components/ui/status-badge";
 import { Tabs } from "@/components/ui/tabs";
 import { Fact, GoodsList, useWorkTab, WorkList, WorkPage } from "@/components/work";
 import { isPast } from "@/lib/due";
@@ -16,6 +16,8 @@ interface Order {
   soNumber: string;
   deliveryDate: string | null;
   customer: { name: string };
+  /** What the customer still has to pay before these goods may leave. */
+  hold?: "invoice" | "down payment";
   lines: { id: string; partNumber: string | null; description: string; unit: string | null; quantity: number }[];
 }
 
@@ -42,6 +44,8 @@ interface Low {
 export interface WarehouseWork {
   request: Order[];
   ready: Order[];
+  /** In stock, but the customer has to pay first. */
+  held: Order[];
   deliveries: Delivery[];
   low: Low[];
 }
@@ -101,6 +105,7 @@ export default function WarehouseDesk() {
               empty={{ title: "Nothing is ready to ship", text: "Orders appear here as soon as their goods are in the warehouse." }}
               action={mayEdit ? { label: "Create delivery order", href: (id) => `/sales/delivery/new?soId=${id}` } : undefined}
             />
+            {!!data?.held.length && <Orders title="In stock, waiting for the customer's payment" of={{ data: data.held, error, reload }} empty={{ title: "Nothing is waiting", text: "No order in stock is waiting for a payment." }} />}
           </>
         )}
         {tab === "sign" && <Deliveries title="Delivery orders not signed yet" of={{ data: signing, error, reload }} />}
@@ -137,7 +142,7 @@ function Orders({ title, of, empty, action }: { title: string; of: Source<Order>
     <WorkList title={title} of={of} keyOf={(o) => o.id} search={(o) => [o.soNumber, o.customer.name, ...o.lines.flatMap((l) => [l.partNumber, l.description])]} hint="Search SO, customer, or item" empty={empty}>
       {(o) => (
         <>
-          <div className="min-w-0"><p className="task-title"><Link className="link" href={`/supply-chain/sales-orders/${o.id}`}>{o.soNumber}</Link> {o.customer.name}</p></div>
+          <div className="min-w-0"><p className="task-title"><Link className="link" href={`/supply-chain/sales-orders/${o.id}`}>{o.soNumber}</Link> {o.customer.name} {o.hold && <Badge tone="warning">{o.hold === "invoice" ? "Awaiting payment" : "Awaiting down payment"}</Badge>}</p></div>
           <Fact value={o.deliveryDate ? tanggal(o.deliveryDate) : "No date"} note={o.deliveryDate ? `Deliver: ${dueText(o.deliveryDate).toLowerCase()}` : "No delivery date set"} tone={o.deliveryDate && daysPast(o.deliveryDate) > 0 ? "danger" : undefined} />
           {action && <div className="task-side"><Button asChild size="sm" variant="soft"><Link href={action.href(o.id)}>{action.label}</Link></Button></div>}
           <div className="task-extra"><GoodsList items={o.lines.map((l) => ({ code: l.partNumber, description: l.description, quantity: l.quantity, unit: l.unit }))} /></div>

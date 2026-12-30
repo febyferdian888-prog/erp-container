@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { guard, getAccess } from "@/lib/rbac";
 import { can } from "@/lib/rbac-shared";
 import { agingBucket, computeInvoiceMoney, type AgingBucket } from "@/lib/invoice-money";
+import { billedOf } from "@/lib/billing";
 import { loadSoProgress } from "@/lib/so-progress";
 
 export async function GET() {
@@ -36,7 +37,7 @@ export async function GET() {
       prisma.salesOrder.findMany({
         where: live,
         select: {
-          id: true, soNumber: true, poNumber: true, status: true, poDate: true,
+          id: true, soNumber: true, poNumber: true, status: true, poDate: true, billing: true,
           customer: { select: { id: true, name: true } },
           items: { select: { subtotal: true } },
           deliveries: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true } },
@@ -46,7 +47,7 @@ export async function GET() {
         where: { ...live, status: { not: "cancelled" } },
         select: {
           id: true, invoiceNumber: true, invoiceDate: true, dueDate: true, status: true,
-          grandTotal: true, totalAmount: true, taxAmount: true, paidAmount: true, pphAmount: true, soId: true,
+          grandTotal: true, totalAmount: true, taxAmount: true, paidAmount: true, pphAmount: true, soId: true, kind: true,
           items: { orderBy: { lineNumber: "asc" }, select: { lineNumber: true, partNumber: true, description: true, quantity: true, unit: true, unitPrice: true, subtotal: true } },
           customer: { select: { id: true, name: true } },
         },
@@ -83,7 +84,7 @@ export async function GET() {
     // A draft invoice is not booked yet, so it is neither sales nor a receivable.
     const issued = invoices.filter((i) => i.status !== "draft");
     const offered = quotations.filter((q) => q.status !== "draft" && q.status !== "cancelled");
-    const invoicedSoIds = new Set(invoices.filter((i) => i.soId).map((i) => i.soId as string));
+    const bill = new Map(activeSo.map((s) => [s.id, billedOf(s.billing, s.items, invoices.filter((i) => i.soId === s.id))]));
     const paidInvoices = issued.filter((i) => Number(i.paidAmount) >= Number(i.grandTotal) && Number(i.grandTotal) > 0);
     const funnel = [
       { key: "rfq", label: "RFQs received", count: rfqs.length, value: null as number | null },
@@ -121,8 +122,8 @@ export async function GET() {
       .filter((s) => s.deliveries.length === 0 && !closed(s.id))
       .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: soValue(s), date: s.poDate }));
     const notInvoiced = activeSo
-      .filter((s) => s.deliveries.length > 0 && !invoicedSoIds.has(s.id) && !closed(s.id))
-      .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: soValue(s), date: s.poDate }));
+      .filter((s) => s.deliveries.length > 0 && !bill.get(s.id)!.closed && !closed(s.id))
+      .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: bill.get(s.id)!.left, date: s.poDate }));
 
     // ---- Aging (piutang dan utang) ----
     const now = new Date();

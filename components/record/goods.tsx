@@ -4,7 +4,7 @@ import { useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { Input, Textarea } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
-import { nominal } from "@/lib/format";
+import { jumlah, nominal } from "@/lib/format";
 import type { LineColumn } from "./lines";
 import { PartField, type Part } from "./part-field";
 
@@ -114,6 +114,14 @@ export const amountColumn = <L extends { subtotal: number }>(label = "Total (Rp)
   num: true,
   cell: (line) => <span className="cell strong block">{nominal(line.subtotal)}</span>,
 });
+
+/** Goods and prices as text, for lines that follow from another document. */
+export const FIXED_GOODS: LineColumn<PricedGoods>[] = [
+  { label: "Item", full: true, cell: (l) => <div className="cell">{l.description}{l.partNumber && <span className="block text-ink-2">{l.partNumber}</span>}</div> },
+  { label: "Quantity", width: "120px", num: true, cell: (l) => <span className="cell block">{jumlah(l.quantity)} {l.unit}</span> },
+  { label: "Unit price (Rp)", width: "136px", num: true, cell: (l) => <span className="cell block">{nominal(l.unitPrice)}</span> },
+  amountColumn<PricedGoods>(),
+];
 
 /** Finds the first line that cannot be saved yet, and says why. */
 export function lineTrouble(lines: Goods[], { part }: { part?: boolean } = {}) {

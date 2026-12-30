@@ -2,10 +2,12 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { billedOf, dpAmount, nextKind } from "@/lib/billing";
 import { daysPast, isPast } from "@/lib/due";
 import { percentOf } from "@/lib/format";
 import { guard } from "@/lib/rbac";
 import { ISSUED } from "@/lib/stock-check";
+import { loadBilling } from "@/lib/order-billing";
 import { loadSoProgress } from "@/lib/so-progress";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -66,15 +68,16 @@ export async function GET() {
     const orders = await prisma.salesOrder.findMany({
       where: { companyId: { in: companyIds }, deletedAt: null, status: { not: "cancelled" } },
       select: {
-        id: true, flow: true, soNumber: true, poNumber: true, poDate: true, deliveryDate: true, deliveryDebtAt: true, deliveryDebtNote: true,
+        id: true, flow: true, billing: true, dpPercent: true, status: true, soNumber: true, poNumber: true, poDate: true, deliveryDate: true, deliveryDebtAt: true, deliveryDebtNote: true,
         customer: { select: { name: true } },
         items: { select: { id: true, lineNumber: true, partNumber: true, description: true, quantity: true, unit: true, subtotal: true }, orderBy: { lineNumber: "asc" } },
         deliveries: { where: ISSUED, select: { items: { select: { partNumber: true, description: true, quantity: true } } } },
-        invoices: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true } },
+        invoices: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true, kind: true, status: true, totalAmount: true } },
       },
       orderBy: { poDate: "asc" },
     });
-    const progress = await loadSoProgress(prisma, orders.map((o) => o.id));
+    const ids = orders.map((o) => o.id);
+    const [progress, billing] = await Promise.all([loadSoProgress(prisma, ids), loadBilling(prisma, ids)]);
 
     const open = orders.filter((o) => progress[o.id]?.key !== "done");
 
@@ -101,7 +104,7 @@ export async function GET() {
         late: isPast(o.deliveryDate, now),
         stage: progress[o.id]?.label ?? "-",
         current: o.flow !== null,
-        ready: ["ready_to_ship", "partial_delivery", "partial_received"].includes(progress[o.id]?.key ?? ""),
+        ready: ["ready_to_ship", "partial_delivery", "partial_received"].includes(progress[o.id]?.key ?? "") && !billing[o.id].hold,
         hasDelivery: o.deliveries.length > 0,
         debtAt: o.deliveryDebtAt,
         debtNote: o.deliveryDebtNote,
@@ -112,18 +115,27 @@ export async function GET() {
 
     const invoicing = open
       // Orders under the current process come here once their goods are delivered.
-      .filter((o) => o.invoices.length === 0 && (o.flow === null || ["waiting_signature", "waiting_invoice"].includes(progress[o.id]?.key ?? "")))
+      .filter((o) => {
+        const bill = billedOf(o.billing, o.items, o.invoices);
+        if (bill.closed) return false;
+        if (o.flow === null || ["waiting_signature", "waiting_invoice"].includes(progress[o.id]?.key ?? "")) return true;
+        // Billed ahead of the goods: the invoice is due as soon as the order is confirmed.
+        return o.status !== "draft" && (o.billing === "cbd" || (o.billing === "staged" && nextKind(o, o.invoices, false) === "dp"));
+      })
       .map((o) => {
         const delivered = o.deliveries.reduce((s, d) => s + d.items.reduce((a, i) => a + Number(i.quantity), 0), 0);
         const ordered = o.items.reduce((s, i) => s + Number(i.quantity), 0);
+        const signed = progress[o.id]?.key === "waiting_invoice";
+        const kind = o.billing === "staged" ? nextKind(o, o.invoices, signed) : "full";
         return {
           id: o.id,
           soNumber: o.soNumber,
           customerPoNumber: o.poNumber,
           customerName: o.customer.name,
-          value: r2(o.items.reduce((s, i) => s + Number(i.subtotal), 0)),
+          kind,
+          value: r2(kind === "dp" ? dpAmount(o) : billedOf(o.billing, o.items, o.invoices).left),
           deliveredShare: percentOf(delivered, ordered),
-          signed: o.flow === null || progress[o.id]?.key === "waiting_invoice",
+          signed: o.flow === null || signed || o.billing === "cbd" || kind === "dp",
           stage: progress[o.id]?.label ?? "-",
           poDate: o.poDate,
           items: o.items.map((i) => ({ description: i.description, quantity: Number(i.quantity), unit: i.unit })),

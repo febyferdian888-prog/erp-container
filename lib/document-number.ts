@@ -56,49 +56,64 @@ export function formatMdaDeliveryNumber(seq: number, date: Date): string {
 }
 
 export function formatMdaQuotationNumber(seq: number, date: Date): string {
-  return `${pad3(seq)}/MDA/${romanMonth(date)}-${date.getFullYear()}`;
+  return `${String(seq).padStart(4, "0")}/MDA/${romanMonth(date)}-${date.getFullYear()}`;
 }
 
-const MDA_INVOICE_RE = /^(\d+)\/MDA-INV\/[IVXLC]+\/(\d{4})$/i;
-const INVOICE_SYSTEM_RE = /^INV-(\d{4})-(\d+)$/;
-const MDA_DELIVERY_RE = /^(\d+)\/SJ-MDA\/[IVXLC]+\/(\d{4})$/i;
-const DELIVERY_SYSTEM_RE = /^SJ-(\d{4})-(\d+)$/;
-const MDA_QUOTATION_RE = /^(\d+)\/MDA\/[IVXLC]+-(\d{4})$/i;
+const MDA_INVOICE_RE = /^(\d+)\/MDA-INV\/[IVXLC]+\/\d{4}$/i;
+const MDA_DELIVERY_RE = /^(\d+)\/SJ-MDA\/[IVXLC]+\/\d{4}$/i;
+const MDA_QUOTATION_RE = /^(\d+)\/MDA\/[IVXLC]+-\d{4}$/i;
 
 /**
- * Highest sequence number already used for `year` in the MDA paper format,
- * plus (for Invoice/Delivery only) this app's old "PREFIX-YYYY-NNNN" format —
- * that old format really did count up one-per-document, so folding it in
- * avoids picking a lower number than documents already created this way. Not
- * applied to Quotation: its old "QT-YYYY-NNNN" suffix was a random
- * Date.now() tail, not a count, so treating it as a sequence would produce
- * absurd numbers (Tahap 9 audit — none of the existing numbers are
- * renumbered, this only affects what gets generated going forward).
+ * Last number PT MDA had issued outside this app when it took the series over (30 December 2026):
+ * delivery order 089 and quotation 0138 exist only as Excel files, so counting the rows here would hand
+ * out 077 and 0120 a second time.
  */
-function maxSequenceForYear(numbers: string[], year: number, legacyRe: RegExp, systemRe: RegExp | null): number {
-  let max = 0;
-  for (const n of numbers) {
-    const legacy = n.match(legacyRe);
-    if (legacy && Number(legacy[2]) === year) {
-      max = Math.max(max, parseInt(legacy[1], 10));
-      continue;
-    }
-    const system = systemRe ? n.match(systemRe) : null;
-    if (system && Number(system[1]) === year) {
-      max = Math.max(max, parseInt(system[2], 10));
-    }
-  }
-  return max;
+const LAST_ON_PAPER = { invoice: 64, delivery: 89, quotation: 138 };
+
+/**
+ * One above the highest number ever issued. The company never starts over in January: invoice
+ * 023/MDA-INV/XII/2025 was followed by 024/MDA-INV/I/2026, and only the month and year change.
+ * Numbers in another shape (SJ-2026-0059, QT-2026-9131) stay on their documents but do not count.
+ * A company without documents in the series starts at 1.
+ */
+function nextInSeries(numbers: string[], shape: RegExp, lastOnPaper: number): number {
+  const used = numbers.map((n) => Number(n.match(shape)?.[1] ?? 0));
+  const highest = Math.max(0, ...used);
+  return (highest && Math.max(highest, lastOnPaper)) + 1;
 }
 
-export function nextInvoiceSequence(existingNumbers: string[], date: Date): number {
-  return maxSequenceForYear(existingNumbers, date.getFullYear(), MDA_INVOICE_RE, INVOICE_SYSTEM_RE) + 1;
+export function nextInvoiceSequence(existingNumbers: string[]): number {
+  return nextInSeries(existingNumbers, MDA_INVOICE_RE, LAST_ON_PAPER.invoice);
 }
 
-export function nextDeliverySequence(existingNumbers: string[], date: Date): number {
-  return maxSequenceForYear(existingNumbers, date.getFullYear(), MDA_DELIVERY_RE, DELIVERY_SYSTEM_RE) + 1;
+export function nextDeliverySequence(existingNumbers: string[]): number {
+  return nextInSeries(existingNumbers, MDA_DELIVERY_RE, LAST_ON_PAPER.delivery);
 }
 
-export function nextQuotationSequence(existingNumbers: string[], date: Date): number {
-  return maxSequenceForYear(existingNumbers, date.getFullYear(), MDA_QUOTATION_RE, null) + 1;
+export function nextQuotationSequence(existingNumbers: string[]): number {
+  return nextInSeries(existingNumbers, MDA_QUOTATION_RE, LAST_ON_PAPER.quotation);
+}
+
+/** A kwitansi carries the number of its invoice: 062/MDA-INV/XII/2026 gives 062/MDA-HO/Kwitansi/XII/2026. */
+export function kwitansiNumberFor(invoiceNumber: string) {
+  return /MDA-INV/i.test(invoiceNumber) ? invoiceNumber.replace(/MDA-INV/i, "MDA-HO/Kwitansi") : `KWT-${invoiceNumber}`;
+}
+
+/**
+ * Number for a payment received. One payment that settles the invoice takes the invoice's kwitansi number.
+ * Instalments add their order, 062-1/MDA-HO/Kwitansi/XII/2026 then 062-2/..., so two amounts never share a number.
+ * Money that belongs to no invoice keeps the KW-2026-0040 series.
+ */
+export async function nextReceiptNumber(db: Db, companyId: string, invoice: { id: string; invoiceNumber: string } | null, settles: boolean) {
+  if (!invoice) return nextNumber(db, "KW", companyId);
+  const whole = kwitansiNumberFor(invoice.invoiceNumber);
+  const [, first, rest] = whole.match(/^([^/]+)(.*)$/)!;
+  const [earlier, taken] = await Promise.all([
+    db.paymentAllocation.count({ where: { invoiceId: invoice.id } }),
+    db.payment.findMany({ where: { companyId, paymentNumber: { startsWith: first, endsWith: rest } }, select: { paymentNumber: true } }),
+  ]);
+  const numbers = taken.map((p) => p.paymentNumber);
+  if (settles && !earlier && !numbers.length) return whole;
+  const highest = Math.max(0, ...numbers.map((n) => (n === whole ? 1 : Number(n.slice(first.length, n.length - rest.length).match(/^-(\d+)$/)?.[1] ?? 0))));
+  return `${first}-${Math.max(earlier, highest) + 1}${rest}`;
 }

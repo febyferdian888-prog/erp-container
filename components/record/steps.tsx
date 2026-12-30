@@ -62,7 +62,7 @@ export function PurchaseSteps({ status, stage }: { status: string; stage: { key:
 
 const ORDER = ["Procurement", "Vendor goods", "Ready to ship", "Delivery", "Invoice", "Completed"];
 const ORDER_AT: Record<string, number> = {
-  draft: 0, needs_purchasing: 0, partial_purchasing: 0, waiting_vendor: 1, partial_received: 1, ready_to_ship: 2,
+  draft: 0, needs_purchasing: 0, partial_purchasing: 0, waiting_vendor: 1, partial_received: 1, waiting_payment: 2, ready_to_ship: 2,
   partial_delivery: 3, waiting_signature: 3, delivery_debt: 3, waiting_delivery: 3, waiting_invoice: 4, done: 5,
 };
 

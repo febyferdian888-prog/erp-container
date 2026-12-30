@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
       const existingNumbers = (
         await prisma.quotation.findMany({ where: { companyId }, select: { number: true } })
       ).map((q) => q.number);
-      quotationNumber = formatMdaQuotationNumber(nextQuotationSequence(existingNumbers, qDate), qDate);
+      quotationNumber = formatMdaQuotationNumber(nextQuotationSequence(existingNumbers), qDate);
     } else {
       const existing = await prisma.quotation.findUnique({
         where: { companyId_number: { companyId, number: quotationNumber } },

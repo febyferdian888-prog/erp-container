@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { RULES, type Lock, type RuleKey } from "./flow";
+import type { InvoiceKind } from "./billing";
+import { loadBilling } from "./order-billing";
 import { ISSUED, loadOrderStock } from "./stock-check";
 import { counted, jumlah } from "./format";
 
@@ -36,9 +38,15 @@ export async function purchaseLock(db: Db, po: { id: string; flow: number | null
   return excepted(db, lock("po.request", po.id, "This PO has no Purchase Request. Warehouse raises the request first, then the PO is created from it."));
 }
 
-/** An order is invoiced once the customer has signed for everything on it. */
-export async function invoicingLock(db: Db, soId: string | null | undefined) {
-  if (!soId) return null;
+/** An order is invoiced once the customer has signed for everything on it, unless it is billed ahead. */
+export async function invoicingLock(db: Db, soId: string | null | undefined, kind: InvoiceKind) {
+  if (!soId || kind === "dp" || kind === "term") return null;
+  const so = await db.salesOrder.findUnique({ where: { id: soId }, select: { billing: true } });
+  return so?.billing === "cbd" ? null : signedLock(db, soId);
+}
+
+/** Everything on the order is with the customer, and signed for. */
+export async function signedLock(db: Db, soId: string) {
   const so = await db.salesOrder.findUnique({ where: { id: soId }, select: { id: true, flow: true, items: { select: { quantity: true } } } });
   if (!so || so.flow === null) return null;
   const open = await db.delivery.findMany({ where: { soId, deletedAt: null, status: { notIn: ["cancelled", "accepted"] } }, select: { deliveryNumber: true }, orderBy: { deliveryNumber: "asc" } });
@@ -72,6 +80,12 @@ export async function goodsLock(db: Db, delivery: { soId: string | null; company
   });
   if (!short.length) return null;
   return lock("order.goods", delivery.soId, `The goods are not in the warehouse yet. ${short.slice(0, 3).join(". ")}${short.length > 3 ? `. And ${short.length - 3} more` : ""}.`);
+}
+
+/** Goods billed ahead leave once the customer has paid the invoice, or the down payment. */
+export async function moneyLock(db: Db, soId: string | null) {
+  const hold = soId ? (await loadBilling(db, [soId]))[soId]?.hold : null;
+  return hold ? lock("order.payment", soId!, hold.message) : null;
 }
 
 /** The same check for everything an order still has to deliver. */

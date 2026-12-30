@@ -1,5 +1,4 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { prisma } from "./db";
 import { jumlah } from "./format";
 
 type Db = Prisma.TransactionClient | PrismaClient;
@@ -59,8 +58,3 @@ export async function deliveryLines(db: Db, delivery: { id?: string; companyId: 
     return { lineNumber: index + 1, soItemId: line.id, partNumber: l.partNumber || line.partNumber, description: l.description || line.description, quantity, unit: l.unit ?? null, notes: l.notes ?? null };
   });
 }
-
-
-/** An order with a live invoice: its delivery orders are evidence and stay as they are. */
-export const billed = async (soId: string | null) =>
-  !!soId && (await prisma.invoice.count({ where: { soId, deletedAt: null, status: { not: "cancelled" } } })) > 0;
