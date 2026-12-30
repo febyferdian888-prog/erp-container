@@ -37,7 +37,7 @@ Dial: ENERGY 2, RHYTHM 2, MOTION 1. Data padat perlu tenang, tetapi tidak boleh 
 
 ## Istilah
 
-Seluruh antarmuka dan PDF berbahasa Inggris (sejak 28 Des 2026). Jangan menambah teks layar berbahasa Indonesia.
+Seluruh antarmuka dan PDF berbahasa Inggris (sejak 28 Des 2026). Jangan menambah teks layar berbahasa Indonesia. Pengecualian di PDF atas permintaan pemilik: surat BASTP, serta judul KWITANSI dan nilai terbilang pada kwitansi.
 
 | Di kantor | Di aplikasi |
 |---|---|
