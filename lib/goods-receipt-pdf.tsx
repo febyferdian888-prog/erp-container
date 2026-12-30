@@ -1,5 +1,6 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import { companyDetailLines } from "./company-pdf";
+import { LOGO_BOX } from "./pdf-style";
 
 // Functional Berita Acara Penerimaan Barang document — no locked source design
 // exists for this document type (unlike invoice/quotation/kwitansi/delivery/PO),
@@ -12,7 +13,7 @@ const LINE = "#d8d8d8";
 const styles = StyleSheet.create({
   page: { padding: 32, fontSize: 10, fontFamily: "Helvetica", color: INK },
   header: { flexDirection: "row", alignItems: "center", borderBottomWidth: 2, borderBottomColor: RED, paddingBottom: 8, marginBottom: 10 },
-  logo: { width: 90, height: 36, objectFit: "contain", marginRight: 10 },
+  logo: LOGO_BOX,
   companyCol: { flex: 1 },
   companyLine: { fontSize: 8, color: MUTED, marginTop: 1 },
   title: { fontSize: 16, fontWeight: 700, color: RED, textAlign: "right" },
@@ -151,7 +152,7 @@ export function GoodsReceiptPdfDocument({ data }: { data: GoodsReceiptPdfData })
           <View style={styles.tHead}>
             <Text style={[styles.cNo, styles.thText]}>No</Text>
             <Text style={[styles.cDesc, styles.thText]}>Description</Text>
-            <Text style={[styles.cQty, styles.thText]}>Qty Received</Text>
+            <Text style={[styles.cQty, styles.thText]}>{"Qty\nreceived"}</Text>
             <Text style={[styles.cUnit, styles.thText]}>Unit</Text>
             <Text style={[styles.cCond, styles.thText]}>Condition</Text>
             <Text style={[styles.cNotes, styles.thText]}>Notes</Text>

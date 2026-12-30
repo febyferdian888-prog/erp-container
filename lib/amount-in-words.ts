@@ -21,3 +21,24 @@ export function rupiahInWords(amount: number): string {
   }
   return `${parts.join(" ") || "Zero"} Rupiah`;
 }
+
+const SATUAN = ["", "Satu", "Dua", "Tiga", "Empat", "Lima", "Enam", "Tujuh", "Delapan", "Sembilan", "Sepuluh", "Sebelas"];
+
+function bilangan(n: number): string {
+  const lanjut = (kepala: string, sisa: number) => [kepala, bilangan(sisa)].filter(Boolean).join(" ");
+  if (n < 12) return SATUAN[n];
+  if (n < 20) return `${SATUAN[n - 10]} Belas`;
+  if (n < 100) return lanjut(`${SATUAN[Math.floor(n / 10)]} Puluh`, n % 10);
+  if (n < 200) return lanjut("Seratus", n - 100);
+  if (n < 1e3) return lanjut(`${SATUAN[Math.floor(n / 100)]} Ratus`, n % 100);
+  if (n < 2e3) return lanjut("Seribu", n - 1e3);
+  if (n < 1e6) return lanjut(`${bilangan(Math.floor(n / 1e3))} Ribu`, n % 1e3);
+  if (n < 1e9) return lanjut(`${bilangan(Math.floor(n / 1e6))} Juta`, n % 1e6);
+  if (n < 1e12) return lanjut(`${bilangan(Math.floor(n / 1e9))} Miliar`, n % 1e9);
+  return lanjut(`${bilangan(Math.floor(n / 1e12))} Triliun`, n % 1e12);
+}
+
+/** The same in Indonesian, for the kwitansi: "Dua Puluh Dua Juta Dua Ratus Ribu Rupiah". */
+export function terbilang(amount: number): string {
+  return `${bilangan(Math.round(Math.abs(amount))) || "Nol"} Rupiah`;
+}

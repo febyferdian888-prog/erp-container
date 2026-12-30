@@ -1,6 +1,7 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import { rupiahInWords } from "./amount-in-words";
 import { companyDetailLines } from "./company-pdf";
+import { LOGO_BOX } from "./pdf-style";
 import { counted } from "@/lib/format";
 
 /**
@@ -21,7 +22,8 @@ const LINE = "#e4dede";
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
 const MARGIN = 42.5; // ~15mm
-const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
+const EDGE = 6; // between the table text and the edge of the colored bar
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2 - EDGE * 2;
 
 const HEADER_HEIGHT = 66;
 const TABLE_HEAD_HEIGHT = 22;
@@ -33,7 +35,7 @@ const USABLE_HEIGHT = PAGE_HEIGHT - MARGIN * 2 - HEADER_HEIGHT - TABLE_HEAD_HEIG
 const styles = StyleSheet.create({
   page: { paddingTop: MARGIN, paddingBottom: MARGIN, paddingHorizontal: MARGIN, fontSize: 9, fontFamily: "Helvetica", color: INK },
   header: { flexDirection: "row", alignItems: "center", borderBottomWidth: 2, borderBottomColor: RED, paddingBottom: 8, marginBottom: 10, height: HEADER_HEIGHT - 10 },
-  logo: { width: 99, height: 40, objectFit: "contain", marginRight: 10 },
+  logo: LOGO_BOX,
   companyCol: { flex: 1, paddingRight: 10 },
   companyHeadline: { fontSize: 9.5, fontWeight: 700, marginBottom: 2 },
   companyLine: { fontSize: 8, color: MUTED, marginTop: 1 },
@@ -41,9 +43,9 @@ const styles = StyleSheet.create({
   quotationTitle: { fontSize: 22, fontWeight: 700, color: RED },
   quotationNumber: { fontSize: 9, marginTop: 2 },
 
-  tableHead: { flexDirection: "row", backgroundColor: RED, paddingVertical: 6, marginBottom: 2 },
+  tableHead: { flexDirection: "row", backgroundColor: RED, paddingVertical: 6, paddingHorizontal: EDGE, marginBottom: 2 },
   th: { color: "#ffffff", fontSize: 8, fontWeight: 700 },
-  tr: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: LINE, paddingVertical: 5 },
+  tr: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: LINE, paddingVertical: 5, paddingHorizontal: EDGE },
   td: { fontSize: 8.5 },
   colNo: { width: "5%" },
   colPartOrItem: { width: "16%", paddingRight: 4 },
@@ -65,8 +67,8 @@ const styles = StyleSheet.create({
   summaryRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
   notesCol: { width: "56%", fontSize: 9, lineHeight: 1.5 },
   totalsCol: { width: "40%" },
-  totalsRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 },
-  totalBox: { flexDirection: "row", justifyContent: "space-between", backgroundColor: RED, padding: 8, marginTop: 4 },
+  totalsRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3, paddingHorizontal: EDGE },
+  totalBox: { flexDirection: "row", justifyContent: "space-between", backgroundColor: RED, paddingVertical: 8, paddingHorizontal: EDGE, marginTop: 4 },
   totalLabel: { color: "#ffffff", fontWeight: 700, fontSize: 9.5 },
   totalValue: { color: "#ffffff", fontWeight: 700, fontSize: 11 },
   terbilang: { fontSize: 8.5, lineHeight: 1.5, marginTop: 6 },

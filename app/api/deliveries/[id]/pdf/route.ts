@@ -56,6 +56,7 @@ export async function GET(
         city: delivery.company.city,
         province: delivery.company.province,
         postalCode: delivery.company.postalCode,
+        logo: delivery.company.logo,
       },
       customer: {
         name: delivery.customer.name,

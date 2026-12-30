@@ -1,6 +1,7 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import { companyDetailLines } from "./company-pdf";
-import { rupiahInWords } from "./amount-in-words";
+import { LOGO_BOX } from "./pdf-style";
+import { terbilang } from "./amount-in-words";
 
 // MDA kwitansi layout (see Panduan-Claude-Kwitansi-MDA.md): A5 landscape,
 // red accent #C62828, single page by design (kwitansi content is short and
@@ -13,7 +14,7 @@ const LINE = "#d8d8d8";
 const styles = StyleSheet.create({
   page: { padding: 28, fontSize: 12, fontFamily: "Helvetica", color: INK },
   header: { flexDirection: "row", alignItems: "center", borderBottomWidth: 2, borderBottomColor: RED, paddingBottom: 8, marginBottom: 4 },
-  logo: { width: 99, height: 40, objectFit: "contain", marginRight: 10 },
+  logo: LOGO_BOX,
   companyCol: { flex: 1 },
   companyLine: { fontSize: 8.5, color: MUTED, marginTop: 1 },
   title: { fontSize: 24, fontWeight: 700, color: RED, textAlign: "right" },
@@ -70,11 +71,19 @@ export interface KwitansiPdfData {
     signatoryName?: string | null;
     signatoryTitle?: string | null;
   };
-  customerName: string;
-  customerAddress?: string | null;
+  customer: { name: string; address?: string | null; city?: string | null; province?: string | null; postalCode?: string | null } | null;
+}
+
+/** Street, city, province and postal code, leaving out what the street line already says. */
+function addressOf(customer: KwitansiPdfData["customer"]): string {
+  return [customer?.city, customer?.province, customer?.postalCode].reduce<string>((line, part) => {
+    const text = part?.trim();
+    return !text || line.toLowerCase().includes(text.toLowerCase()) ? line : [line, text].filter(Boolean).join(", ");
+  }, customer?.address?.trim() ?? "");
 }
 
 export function KwitansiPdfDocument({ data }: { data: KwitansiPdfData }) {
+  const address = addressOf(data.customer);
   return (
     <Document>
       <Page size="A5" orientation="landscape" style={styles.page}>
@@ -86,7 +95,7 @@ export function KwitansiPdfDocument({ data }: { data: KwitansiPdfData }) {
               <Text key={i} style={styles.companyLine}>{line}</Text>
             ))}
           </View>
-          <Text style={styles.title}>RECEIPT</Text>
+          <Text style={styles.title}>KWITANSI</Text>
         </View>
         <Text style={styles.number}>No. {data.paymentNumber}</Text>
 
@@ -94,14 +103,14 @@ export function KwitansiPdfDocument({ data }: { data: KwitansiPdfData }) {
           <Text style={styles.detailsLabel}>Received from</Text>
           <Text style={styles.detailsColon}>:</Text>
           <Text style={styles.detailsValue}>
-            {data.customerName}
-            {data.customerAddress ? <Text style={styles.address}>{"\n" + data.customerAddress}</Text> : null}
+            {data.customer?.name || "-"}
+            {address ? <Text style={styles.address}>{"\n" + address}</Text> : null}
           </Text>
         </View>
         <View style={styles.detailsRow}>
-          <Text style={styles.detailsLabel}>In words</Text>
+          <Text style={styles.detailsLabel}>Terbilang</Text>
           <Text style={styles.detailsColon}>:</Text>
-          <Text style={styles.detailsValue}>{rupiahInWords(data.amount)}</Text>
+          <Text style={styles.detailsValue}>{terbilang(data.amount)}</Text>
         </View>
         <View style={styles.detailsRow}>
           <Text style={styles.detailsLabel}>Payment for</Text>

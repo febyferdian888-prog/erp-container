@@ -1,8 +1,9 @@
-import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { LOGO_BOX } from "./pdf-style";
 
 /**
  * MDA surat jalan layout (see Panduan-Claude-Surat-Jalan-MDA.md): A4
- * portrait, monochrome (no color, no shaded table header — plain ruled
+ * portrait, monochrome apart from the logo (no shaded table header — plain ruled
  * borders per the locked design), three signature blocks. Manual pagination
  * for the same reason as invoice/quotation: header/table-head repeat every
  * page, closing block (item count, notes, signatures) appears once at the end.
@@ -18,15 +19,16 @@ const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 
 const HEADER_HEIGHT = 66;
 const TABLE_HEAD_HEIGHT = 20;
-const FOOTER_HEIGHT = 22;
-const META_BLOCK_HEIGHT = 96;
-const CLOSING_BLOCK_HEIGHT = 260;
+const FOOTER_GAP = 6; // the footer itself sits in the bottom margin
+const CLOSING_BLOCK_HEIGHT = 255;
+const ROWS_WITH_SIGNATURES = 3;
 const CONTINUATION_NOTE_HEIGHT = 14;
-const USABLE_HEIGHT = PAGE_HEIGHT - MARGIN * 2 - HEADER_HEIGHT - TABLE_HEAD_HEIGHT - FOOTER_HEIGHT;
+const USABLE_HEIGHT = PAGE_HEIGHT - MARGIN * 2 - HEADER_HEIGHT - TABLE_HEAD_HEIGHT - FOOTER_GAP;
 
 const styles = StyleSheet.create({
   page: { paddingTop: MARGIN, paddingBottom: MARGIN, paddingHorizontal: MARGIN, fontSize: 9, fontFamily: "Helvetica", color: INK },
   header: { flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: INK, paddingBottom: 8, marginBottom: 10, height: HEADER_HEIGHT - 10 },
+  logo: LOGO_BOX,
   companyCol: { flex: 1, paddingRight: 10 },
   companyName: { fontSize: 10.5, fontWeight: 700, marginBottom: 2 },
   companyLine: { fontSize: 8.5, marginTop: 1 },
@@ -81,9 +83,20 @@ function estimateLines(text: string, colWidthPt: number, fontSize: number): numb
 }
 
 function estimateRowHeight(item: DeliveryPdfItem): number {
-  const descColWidth = CONTENT_WIDTH * 0.35 - 10;
-  const lines = estimateLines(item.description, descColWidth, 9);
+  const lines = Math.max(
+    estimateLines(item.description, CONTENT_WIDTH * 0.35 - 10, 9),
+    estimateLines(item.partNumber || "", CONTENT_WIDTH * 0.2 - 10, 9),
+    estimateLines(item.notes || "", CONTENT_WIDTH * 0.2 - 10, 9),
+  );
   return 10 + lines * 11;
+}
+
+/** The customer on the left and the PO, vehicle and driver on the right; the taller one counts. */
+function estimateMetaHeight(data: DeliveryPdfData): number {
+  const address = estimateLines(data.shippingAddress || data.customer.address || "", CONTENT_WIDTH * 0.56, 9) + (data.shippingAddress ? 0 : 1);
+  const fields = [`PO no. / reference: ${data.poReference || "-"}`, `Vehicle no.: ${data.vehicleNumber || "-"}`, `Driver name: ${data.driverName || "-"}`];
+  const lines = fields.reduce((sum, field) => sum + estimateLines(field, CONTENT_WIDTH * 0.4, 9), 0);
+  return 10 + Math.max(14 + 13 * estimateLines(data.customer.name, CONTENT_WIDTH * 0.56, 10.5) + address * 13, lines * 17.1);
 }
 
 interface Chunk {
@@ -93,16 +106,18 @@ interface Chunk {
   isLast: boolean;
 }
 
-function chunkItems(items: DeliveryPdfItem[]): Chunk[] {
+function chunkItems(data: DeliveryPdfData): Chunk[] {
+  const { items } = data;
+  const metaHeight = estimateMetaHeight(data);
   const raw: { items: DeliveryPdfItem[]; hasMeta: boolean; hasClosing: boolean }[] = [];
   let current: DeliveryPdfItem[] = [];
   let usedHeight = 0;
   let isFirstPage = true;
-  const pageBudget = () => USABLE_HEIGHT - (isFirstPage ? META_BLOCK_HEIGHT : 0) - CONTINUATION_NOTE_HEIGHT;
+  const pageBudget = () => USABLE_HEIGHT - (isFirstPage ? metaHeight : 0);
 
   for (const item of items) {
     const rowHeight = estimateRowHeight(item);
-    if (current.length > 0 && usedHeight + rowHeight > pageBudget()) {
+    if (current.length > 0 && usedHeight + rowHeight > pageBudget() - CONTINUATION_NOTE_HEIGHT) {
       raw.push({ items: current, hasMeta: isFirstPage, hasClosing: false });
       current = [];
       usedHeight = 0;
@@ -112,10 +127,13 @@ function chunkItems(items: DeliveryPdfItem[]): Chunk[] {
     usedHeight += rowHeight;
   }
 
-  const lastBudget = pageBudget();
-  const closingFits = usedHeight + CLOSING_BLOCK_HEIGHT <= lastBudget;
-  raw.push({ items: current, hasMeta: isFirstPage, hasClosing: closingFits });
-  if (!closingFits) raw.push({ items: [], hasMeta: false, hasClosing: true });
+  if (usedHeight + CLOSING_BLOCK_HEIGHT <= pageBudget()) {
+    raw.push({ items: current, hasMeta: isFirstPage, hasClosing: true });
+  } else {
+    // The signatures move on with the last few items, so nobody signs a page without goods on it.
+    const last = current.splice(Math.max(1, current.length - ROWS_WITH_SIGNATURES));
+    raw.push({ items: current, hasMeta: isFirstPage, hasClosing: false }, { items: last, hasMeta: false, hasClosing: true });
+  }
 
   return raw.map((c, i) => ({ ...c, isLast: i === raw.length - 1 }));
 }
@@ -146,6 +164,7 @@ export interface DeliveryPdfData {
     city?: string | null;
     province?: string | null;
     postalCode?: string | null;
+    logo?: string | null;
   };
   customer: { name: string; address?: string | null; city?: string | null };
   items: DeliveryPdfItem[];
@@ -155,6 +174,7 @@ function Header({ data }: { data: DeliveryPdfData }) {
   const locality = [data.company.city, data.company.province].filter(Boolean).join(", ") + (data.company.postalCode ? ` ${data.company.postalCode}` : "");
   return (
     <View style={styles.header} fixed>
+      {data.company.logo ? <Image style={styles.logo} src={data.company.logo} /> : null}
       <View style={styles.companyCol}>
         <Text style={styles.companyName}>{data.company.name}</Text>
         {data.company.address ? <Text style={styles.companyLine}>{data.company.address}</Text> : null}
@@ -278,7 +298,7 @@ function Footer({ number, pageNumber, totalPages }: { number: string; pageNumber
 }
 
 export function DeliveryPdfDocument({ data }: { data: DeliveryPdfData }) {
-  const chunks = chunkItems(data.items);
+  const chunks = chunkItems(data);
 
   return (
     <Document>

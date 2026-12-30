@@ -40,8 +40,7 @@ export async function renderInvoiceKwitansi(db: Db, invoiceId: string) {
       signatoryName: invoice.company.signatoryName,
       signatoryTitle: invoice.company.signatoryTitle,
     },
-    customerName: invoice.customer.name,
-    customerAddress: invoice.customer.address,
+    customer: invoice.customer,
   };
 
   const buffer = await renderToBuffer(KwitansiPdfDocument({ data }));

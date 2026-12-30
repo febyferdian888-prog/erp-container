@@ -61,8 +61,7 @@ export async function GET(
         signatoryName: payment.company.signatoryName,
         signatoryTitle: payment.company.signatoryTitle,
       },
-      customerName: payment.customer?.name || "-",
-      customerAddress: payment.customer?.address,
+      customer: payment.customer,
     };
 
     const buffer = await renderToBuffer(KwitansiPdfDocument({ data }));
