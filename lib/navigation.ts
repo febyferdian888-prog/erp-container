@@ -1,7 +1,7 @@
 import { can, pageAllowed, type Area, type Permissions } from "@/lib/rbac-shared";
 
 export type AppKey =
-  | "ringkasan" | "penjualan" | "pengadaan" | "operasional" | "keuangan"
+  | "ringkasan" | "penjualan" | "pengadaan" | "gudang" | "operasional" | "keuangan"
   | "sdm" | "laporan" | "approval" | "pengaturan";
 
 export interface NavLink {
@@ -32,8 +32,25 @@ export const isGroup = (entry: NavEntry): entry is NavGroup => "items" in entry;
 
 const PRODUCTS: NavLink = {
   label: "Products & parts", href: "/operational/products", find: "sku sparepart barang material",
-  create: { label: "New product", href: "/operational/products/new", area: ["operational", "purchasing"] },
+  create: { label: "New product", href: "/operational/products/new", area: ["operational", "purchasing", "warehouse"] },
 };
+const REQUESTS: NavLink = {
+  label: "Purchase Requests", href: "/supply-chain/purchase-requests", find: "pr permintaan pembelian",
+  create: { label: "New Purchase Request", href: "/supply-chain/purchase-requests/new", area: ["warehouse"] },
+};
+const RECEIPTS: NavLink = {
+  label: "Goods receipts", href: "/supply-chain/goods-receipts", find: "goods receipt barang datang gr",
+  create: { label: "New goods receipt", href: "/supply-chain/goods-receipts/new", area: ["warehouse"] },
+};
+const DELIVERIES: NavLink = {
+  label: "Delivery orders", href: "/sales/delivery", find: "pengiriman surat jalan goods issue gi",
+  create: { label: "New Delivery order", href: "/sales/delivery/new", area: ["warehouse"] },
+};
+const INVOICES: NavLink = {
+  label: "Invoices", href: "/finance/invoices", find: "tagihan pelanggan faktur",
+  create: { label: "New invoice", href: "/finance/invoices/new", area: ["sales", "finance"] },
+};
+const CLAIMS: NavLink = { label: "Vendor claims", href: "/supply-chain/claims", find: "retur klaim ganti barang cacat" };
 const BILLS: NavLink = {
   label: "Vendor bills", href: "/supply-chain/bills", find: "bill utang hutang faktur",
   create: { label: "New vendor bill", href: "/supply-chain/bills/new", area: ["finance", "purchasing"] },
@@ -64,7 +81,8 @@ export const APPS: AppEntry[] = [
         label: "Orders",
         items: [
           { label: "Sales Orders", href: "/sales/orders", find: "so pesanan po pelanggan", create: { label: "New Sales Order", href: "/sales/orders/new", area: ["sales"] } },
-          { label: "Delivery orders", href: "/sales/delivery", find: "pengiriman delivery", create: { label: "New Delivery order", href: "/sales/delivery/new", area: ["sales"] } },
+          DELIVERIES,
+          INVOICES,
         ],
       },
       { label: "Customers", href: "/sales/customers", find: "customer", create: { label: "New customer", href: "/sales/customers/new", area: ["sales"] } },
@@ -78,21 +96,13 @@ export const APPS: AppEntry[] = [
       {
         label: "Purchasing",
         items: [
-          { label: "Purchase Requests", href: "/supply-chain/purchase-requests", find: "pr permintaan pembelian", create: { label: "New Purchase Request", href: "/supply-chain/purchase-requests/new", area: ["purchasing"] } },
+          REQUESTS,
           { label: "Price comparison", href: "/supply-chain/price-inquiries", find: "permintaan harga vendor", create: { label: "New price inquiry", href: "/supply-chain/price-inquiries/new", area: ["purchasing"] } },
           { label: "Purchase Orders", href: "/supply-chain/purchase-orders", find: "po pembelian", create: { label: "New Purchase Order", href: "/supply-chain/purchase-orders/new", area: ["purchasing"] } },
           { label: "Purchase price history", href: "/supply-chain/price-history", find: "harga vendor termurah" },
         ],
       },
-      { label: "Goods receipts", href: "/supply-chain/goods-receipts", find: "goods receipt barang datang gr", create: { label: "New goods receipt", href: "/supply-chain/goods-receipts/new", area: ["purchasing"] } },
-      {
-        label: "Inventory",
-        items: [
-          { label: "Stock", href: "/supply-chain/stock", find: "stock persediaan" },
-          { label: "Stock movements", href: "/supply-chain/stock/movements", find: "stock movement keluar masuk", create: { label: "New stock movement", href: "/supply-chain/stock/movements/new", area: ["purchasing"] } },
-          { label: "Warehouses", href: "/supply-chain/warehouses", find: "warehouse", create: { label: "New warehouse", href: "/supply-chain/warehouses/new", area: ["purchasing"] } },
-        ],
-      },
+      { label: "Arrivals", items: [RECEIPTS, CLAIMS] },
       { label: "Bills", items: [BILLS, VENDOR_PAYMENTS] },
       {
         label: "Master data",
@@ -100,6 +110,24 @@ export const APPS: AppEntry[] = [
           { label: "Vendors", href: "/supply-chain/suppliers", find: "supplier pemasok", create: { label: "New vendor", href: "/supply-chain/suppliers/new", area: ["purchasing"] } },
           PRODUCTS,
           { label: "Import purchase summary", href: "/supply-chain/import", find: "excel upload" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "gudang", label: "Warehouse", href: "/warehouse", color: "#8a5a2b",
+    menu: [
+      { label: "Workspace", href: "/warehouse", find: "tugas gudang inventory" },
+      REQUESTS,
+      { label: "Incoming", items: [RECEIPTS, CLAIMS] },
+      DELIVERIES,
+      {
+        label: "Inventory",
+        items: [
+          { label: "Stock", href: "/supply-chain/stock", find: "stock persediaan stok minimum" },
+          { label: "Stock movements", href: "/supply-chain/stock/movements", find: "stock movement keluar masuk", create: { label: "New stock movement", href: "/supply-chain/stock/movements/new", area: ["warehouse"] } },
+          { label: "Warehouses", href: "/supply-chain/warehouses", find: "warehouse", create: { label: "New warehouse", href: "/supply-chain/warehouses/new", area: ["warehouse"] } },
+          PRODUCTS,
         ],
       },
     ],
@@ -121,7 +149,7 @@ export const APPS: AppEntry[] = [
       {
         label: "Customers",
         items: [
-          { label: "Invoices", href: "/finance/invoices", find: "tagihan pelanggan faktur", create: { label: "New invoice", href: "/finance/invoices/new", area: ["finance"] } },
+          INVOICES,
           { label: "Receipts", href: "/finance/kwitansi", find: "pembayaran pelanggan receipt", create: { label: "New receipt", href: "/finance/kwitansi/new", area: ["finance"] } },
           { label: "Collections", href: "/finance/collections", find: "piutang aging jatuh tempo" },
         ],

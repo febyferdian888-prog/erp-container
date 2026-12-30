@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
+import { assertOpen, invoicingLock, lockedResponse, orderLock } from "@/lib/flow-gate";
 
 export async function GET(
   req: NextRequest,
@@ -25,6 +26,7 @@ export async function GET(
         items: { orderBy: { lineNumber: "asc" } },
         deliveries: { where: { deletedAt: null }, select: { id: true, deliveryNumber: true, status: true } },
         invoices: { where: { deletedAt: null }, select: { id: true, invoiceNumber: true, status: true } },
+        purchaseRequests: { where: { deletedAt: null }, select: { id: true, requestNumber: true, status: true } },
         purchaseOrders: { where: { deletedAt: null }, select: { id: true, poNumber: true, status: true } },
         poSources: { select: { purchaseOrder: { select: { id: true, poNumber: true, status: true, deletedAt: true } } } },
       },
@@ -61,7 +63,22 @@ export async function PUT(
 
     const { id } = await params;
     const body = await req.json();
-    const { customerId, poNumber, poDate, deliveryDate, status, notes, items } = body;
+    const { customerId, quotationId, poNumber, poDate, deliveryDate, status, notes, items } = body;
+
+    const before = await prisma.salesOrder.findFirst({ where: { id, deletedAt: null }, select: { id: true, flow: true, status: true, quotationId: true, companyId: true } });
+    if (!before) return NextResponse.json({ error: "Sales order not found" }, { status: 404 });
+    if (quotationId && !(await prisma.quotation.count({ where: { id: quotationId, companyId: before.companyId, deletedAt: null } }))) {
+      return NextResponse.json({ error: "The chosen quotation was deleted. Choose another one." }, { status: 400 });
+    }
+    if (before.flow !== null && status && status !== before.status) {
+      if (status === "invoiced") assertOpen(await invoicingLock(prisma, id));
+      if (["partially_delivered", "delivered"].includes(status)) {
+        return NextResponse.json({ error: "This stage follows from the delivery orders and the invoice, so it cannot be set by hand." }, { status: 400 });
+      }
+      if (before.status === "draft" && status === "confirmed") {
+        assertOpen(await orderLock(prisma, { ...before, quotationId: quotationId || before.quotationId }));
+      }
+    }
 
     // Lines keep their id: vendor POs and price requests point at them.
     const own = items ? new Set((await prisma.salesOrderItem.findMany({ where: { soId: id }, select: { id: true } })).map((i) => i.id)) : new Set<string>();
@@ -70,6 +87,7 @@ export async function PUT(
       where: { id },
       data: {
         customerId,
+        ...(quotationId ? { quotationId } : {}),
         poNumber,
         poDate: poDate ? new Date(poDate) : undefined,
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
@@ -99,6 +117,8 @@ export async function PUT(
 
     return NextResponse.json(salesOrder);
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("PUT /api/sales-orders/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

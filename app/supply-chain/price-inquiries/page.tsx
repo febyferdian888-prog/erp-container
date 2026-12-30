@@ -12,6 +12,7 @@ interface PriceInquiry {
   neededDate: string | null;
   status: string;
   soNumber: string | null;
+  rfqNumber: string | null;
   vendorCount: number;
   itemCount: number;
   quotedCount: number;
@@ -22,7 +23,7 @@ interface PriceInquiry {
 const columns: Column<PriceInquiry>[] = [
   { key: "number", label: "Number", value: (r) => r.number },
   { key: "title", label: "Requirement", value: (r) => r.title, grow: true },
-  { key: "so", label: "Sales Order", value: (r) => r.soNumber, from: "lg" },
+  { key: "so", label: "For", value: (r) => r.soNumber ?? r.rfqNumber, from: "lg" },
   { key: "date", label: "Date", kind: "date", value: (r) => r.inquiryDate },
   { key: "needed", label: "Needed by", kind: "date", value: (r) => r.neededDate, muted: true, from: "lg" },
   { key: "items", label: "Item", kind: "number", value: (r) => r.itemCount },
@@ -37,7 +38,7 @@ export default function PriceInquiriesPage() {
       url="/api/price-inquiries"
       columns={columns}
       href={(r) => `/supply-chain/price-inquiries/${r.id}`}
-      search={(r) => [r.number, r.title, r.soNumber]}
+      search={(r) => [r.number, r.title, r.soNumber, r.rfqNumber]}
       searchHint="Search number, requirement, or SO"
       status={statusOf("PriceInquiry")}
       date={{ label: "Request date", of: (r) => r.inquiryDate }}

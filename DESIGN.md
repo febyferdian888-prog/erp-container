@@ -54,8 +54,29 @@ Seluruh antarmuka dan PDF berbahasa Inggris (sejak 28 Des 2026). Jangan menambah
 | Faktur pajak | Tax invoice |
 | Bukti potong | Withholding slip |
 | DPP | Tax base |
+| Permintaan pembelian | Purchase Request |
+| Pengeluaran barang (GI) | Goods issue |
+| Retur atau klaim ke vendor | Vendor claim |
+| Izin lewat tahap terkunci | Exception |
 
 Tetap seperti aslinya: PPN, PPh 23, NPWP, DP, PIC, BOM, RFQ, Coretax, SPT Masa, e-Bupot. Angka memakai format Indonesia tanpa angka di belakang koma (Rp 1.526.532.785); kotak ringkasan menyingkat mulai 100 juta (Rp 1.527 mn). Nilai sen dari PPN tetap tersimpan di database, hanya tidak ditampilkan, tanggal berbentuk 28 Dec 2026. Tombol batal di dialog bernama "Go back", supaya tidak tertukar dengan membatalkan dokumen. Kata cari di menu dan judul kolom impor berbahasa Indonesia tetap dikenali.
+
+## Alur bisnis
+
+Mengikuti "Proses Bisnis PT MDA Amanah Sejahtera" (29 Des 2026). Aturannya di `lib/flow.ts`, pemeriksaannya di `lib/flow-gate.ts`.
+
+| Tahap | Terbuka bila |
+|---|---|
+| Konfirmasi Sales Order | Ada quotation |
+| Pengeluaran barang | Barang tersedia di gudang (proyek fabrikasi dan jasa bebas) |
+| Invoice | Semua barang terkirim dan surat jalan ditandatangani pelanggan |
+| Pengiriman PO ke vendor | Ada Purchase Request; mulai Rp 10 juta juga perlu persetujuan Owner |
+| Penerimaan pembayaran | Pelanggan sudah mengonfirmasi invoice |
+
+- Hanya dokumen dengan `flow` terisi yang terkena. Dokumen lama (`flow` kosong) tidak pernah terkunci.
+- Owner dan Admin bisa membuka satu tahap dengan alasan tertulis. Alasannya tersimpan di `stage_exceptions` dan terlihat di dokumen.
+- Warehouse memegang stok, Purchase Request, goods receipt, dan goods issue. Purchasing memegang vendor dan PO. Sales membuat invoice, Finance mengisi faktur pajak dan pembayaran.
+- Barang yang ditolak saat diterima menjadi vendor claim dan tidak menambah stok.
 
 ## Potongan yang dipakai ulang
 

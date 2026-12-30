@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { nextNumber } from "@/lib/document-number";
+import { FLOW } from "@/lib/flow";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
 import { findUnregisteredParts, unregisteredMessage } from "@/lib/part-registry";
@@ -98,6 +99,7 @@ export async function POST(req: NextRequest) {
         poNumber,
         poDate: new Date(poDate),
         soNumber,
+        flow: FLOW,
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
         notes,
         createdBy: session.user.email,

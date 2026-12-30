@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { rfqLines } from "@/lib/rfq-items";
 
 export async function GET(
   req: NextRequest,
@@ -49,7 +50,8 @@ export async function PUT(
 
     const { id } = await params;
     const body = await req.json();
-    const { customerId, title, description, requestDate, targetDate, status, notes } = body;
+    const { customerId, title, description, requestDate, targetDate, status, notes, items } = body;
+    const known = items ? await prisma.rFQItem.findMany({ where: { rfqId: id }, select: { id: true } }) : [];
 
     const rfq = await prisma.rFQ.update({
       where: { id },
@@ -61,6 +63,7 @@ export async function PUT(
         targetDate: targetDate ? new Date(targetDate) : null,
         status,
         notes,
+        ...(items ? { items: { deleteMany: {}, create: rfqLines(items, known.map((k) => k.id)) } } : {}),
       },
       include: { customer: true },
     });

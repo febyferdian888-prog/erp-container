@@ -23,6 +23,8 @@ export async function GET() {
       where: { companyId: { in: memberships.map((m) => m.companyId) }, deletedAt: null },
       include: {
         salesOrder: { select: { soNumber: true } },
+        rfq: { select: { number: true } },
+        purchaseRequest: { select: { requestNumber: true } },
         vendors: { select: { supplierId: true } },
         items: { select: { id: true, poId: true, awardedSupplierId: true, quotes: { select: { supplierId: true } } } },
       },
@@ -33,6 +35,8 @@ export async function GET() {
       rows.map((r) => ({
         id: r.id, number: r.number, title: r.title, inquiryDate: r.inquiryDate, neededDate: r.neededDate, status: r.status,
         soNumber: r.salesOrder?.soNumber ?? null,
+        rfqNumber: r.rfq?.number ?? null,
+        requestNumber: r.purchaseRequest?.requestNumber ?? null,
         vendorCount: r.vendors.length,
         itemCount: r.items.length,
         quotedCount: r.items.filter((i) => i.quotes.length > 0).length,

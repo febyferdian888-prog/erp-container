@@ -32,13 +32,31 @@ export async function GET(req: NextRequest) {
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Quotation", label: r.number, sub: `Quotation, ${r.customer.name}`, href: `/sales/quotations/${r.id}`, status: statusInfo("Quotation", r.status) }))),
         prisma.rFQ.findMany({ where: { ...live, OR: [{ number: like }, { title: like }] }, select: { id: true, number: true, status: true, customer: { select: { name: true } } }, ...recent })
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "RFQ", label: r.number, sub: `RFQ, ${r.customer.name}`, href: `/sales/rfq/${r.id}`, status: statusInfo("RFQ", r.status) }))),
-        prisma.delivery.findMany({ where: { ...live, OR: [{ deliveryNumber: like }] }, select: { id: true, deliveryNumber: true, status: true, customer: { select: { name: true } } }, ...recent })
-          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Delivery order", label: r.deliveryNumber, sub: `Delivery order, ${r.customer.name}`, href: `/sales/delivery/${r.id}`, status: statusInfo("Delivery", r.status) }))),
         prisma.customer.findMany({ where: { ...live, OR: [{ name: like }, { code: like }] }, select: { id: true, name: true, code: true }, orderBy: { name: "asc" }, take: EACH })
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Customer", label: r.name, sub: `Customer ${r.code}`, href: `/sales/customers/${r.id}` }))),
       );
     }
-    if (may("sales", "purchasing")) {
+    if (may("sales", "warehouse")) {
+      jobs.push(
+        prisma.delivery.findMany({ where: { ...live, OR: [{ deliveryNumber: like }] }, select: { id: true, deliveryNumber: true, status: true, customer: { select: { name: true } } }, ...recent })
+          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Delivery order", label: r.deliveryNumber, sub: `Delivery order, ${r.customer.name}`, href: `/sales/delivery/${r.id}`, status: statusInfo("Delivery", r.status) }))),
+      );
+    }
+    if (may("purchasing", "warehouse")) {
+      jobs.push(
+        prisma.purchaseRequest.findMany({ where: { ...live, OR: [{ requestNumber: like }, { requestedBy: like }] }, select: { id: true, requestNumber: true, status: true, department: true }, ...recent })
+          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Purchase Request", label: r.requestNumber, sub: r.department ? `Purchase Request, ${r.department}` : "Purchase Request", href: `/supply-chain/purchase-requests/${r.id}`, status: statusInfo("PurchaseRequest", r.status) }))),
+        prisma.goodsReceipt.findMany({ where: { ...live, receiptNumber: like }, select: { id: true, receiptNumber: true, status: true, purchaseOrder: { select: { poNumber: true } } }, ...recent })
+          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Goods receipt", label: r.receiptNumber, sub: `Goods receipt, ${r.purchaseOrder.poNumber}`, href: `/supply-chain/goods-receipts/${r.id}`, status: statusInfo("GoodsReceipt", r.status) }))),
+      );
+    }
+    if (may("sales", "finance")) {
+      jobs.push(
+        prisma.invoice.findMany({ where: { ...live, OR: [{ invoiceNumber: like }, { taxInvoiceNumber: like }, { customer: { name: like } }] }, select: { id: true, invoiceNumber: true, status: true, customer: { select: { name: true } } }, ...recent })
+          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Invoice", label: r.invoiceNumber, sub: `Invoice, ${r.customer.name}`, href: `/finance/invoices/${r.id}`, status: statusInfo("Invoice", r.status) }))),
+      );
+    }
+    if (may("sales", "purchasing", "warehouse")) {
       const page = may("sales") ? "/sales/orders" : "/supply-chain/sales-orders";
       jobs.push(
         prisma.salesOrder.findMany({ where: { ...live, OR: [{ soNumber: like }, { poNumber: like }, { customer: { name: like } }] }, select: { id: true, soNumber: true, poNumber: true, customer: { select: { name: true } } }, ...recent })
@@ -47,8 +65,6 @@ export async function GET(req: NextRequest) {
     }
     if (may("finance")) {
       jobs.push(
-        prisma.invoice.findMany({ where: { ...live, OR: [{ invoiceNumber: like }, { taxInvoiceNumber: like }, { customer: { name: like } }] }, select: { id: true, invoiceNumber: true, status: true, customer: { select: { name: true } } }, ...recent })
-          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Invoice", label: r.invoiceNumber, sub: `Invoice, ${r.customer.name}`, href: `/finance/invoices/${r.id}`, status: statusInfo("Invoice", r.status) }))),
         prisma.payment.findMany({ where: { companyId, paymentNumber: like }, select: { id: true, paymentNumber: true, customer: { select: { name: true } }, supplier: { select: { name: true } } }, ...recent })
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Payment", label: r.paymentNumber, sub: r.supplier ? `Vendor payment, ${r.supplier.name}` : `Receipt, ${r.customer?.name ?? "no customer"}`, href: r.supplier ? `/supply-chain/vendor-payments/${r.id}` : `/finance/kwitansi/${r.id}` }))),
       );
@@ -57,10 +73,6 @@ export async function GET(req: NextRequest) {
       jobs.push(
         prisma.purchaseOrder.findMany({ where: { ...live, OR: [{ poNumber: like }, { supplier: { name: like } }] }, select: { id: true, poNumber: true, status: true, supplier: { select: { name: true } } }, ...recent })
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Purchase Order", label: r.poNumber, sub: `Purchase Order, ${r.supplier.name}`, href: `/supply-chain/purchase-orders/${r.id}`, status: statusInfo("PurchaseOrder", r.status) }))),
-        prisma.purchaseRequest.findMany({ where: { ...live, OR: [{ requestNumber: like }, { requestedBy: like }] }, select: { id: true, requestNumber: true, status: true, department: true }, ...recent })
-          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Purchase Request", label: r.requestNumber, sub: r.department ? `Purchase Request, ${r.department}` : "Purchase Request", href: `/supply-chain/purchase-requests/${r.id}`, status: statusInfo("PurchaseRequest", r.status) }))),
-        prisma.goodsReceipt.findMany({ where: { ...live, receiptNumber: like }, select: { id: true, receiptNumber: true, status: true, purchaseOrder: { select: { poNumber: true } } }, ...recent })
-          .then((rows) => rows.map((r) => ({ id: r.id, kind: "Goods receipt", label: r.receiptNumber, sub: `Goods receipt, ${r.purchaseOrder.poNumber}`, href: `/supply-chain/goods-receipts/${r.id}`, status: statusInfo("GoodsReceipt", r.status) }))),
       );
     }
     if (may("purchasing", "finance")) {
@@ -71,7 +83,7 @@ export async function GET(req: NextRequest) {
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Vendor", label: r.name, sub: `Vendor ${r.code}`, href: `/supply-chain/suppliers/${r.id}` }))),
       );
     }
-    if (may("purchasing", "operational")) {
+    if (may("purchasing", "operational", "warehouse")) {
       jobs.push(
         prisma.product.findMany({ where: { ...live, OR: [{ sku: like }, { name: like }] }, select: { id: true, sku: true, name: true }, orderBy: { sku: "asc" }, take: EACH })
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Product", label: r.sku, sub: r.name, href: `/operational/products/${r.id}` }))),

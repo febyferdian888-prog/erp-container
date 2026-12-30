@@ -1,19 +1,17 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCanEdit } from "@/components/permissions";
+import { ClaimActions } from "@/components/claim-actions";
 import { PurchaseOrderPicker, WarehousePicker, type PurchaseOrderRow, type WarehouseRow } from "@/components/pickers";
 import { Field, Lines, Loaded, RecordPage, Section, Value, type LineColumn } from "@/components/record";
 import { Button } from "@/components/ui/button";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
-import { Badge } from "@/components/ui/status-badge";
-import { ask, askText } from "@/lib/dialog";
+import { Badge, StatusBadge } from "@/components/ui/status-badge";
+import { ask } from "@/lib/dialog";
 import { counted, isoDate, jumlah, tanggal } from "@/lib/format";
-import { CONDITION, word } from "@/lib/labels";
-import { send, useChoices, useRecords } from "@/lib/records";
+import { useChoices, useRecords } from "@/lib/records";
 import { REMOVAL } from "@/lib/removal";
 import { toast } from "@/lib/toast";
 import { useRecordForm } from "@/lib/use-record-form";
@@ -21,9 +19,8 @@ import { useRecordForm } from "@/lib/use-record-form";
 interface Claim {
   id: string;
   claimNumber: string;
-  status: "open" | "resolved" | "rejected";
+  status: string;
   reason: string | null;
-  resolutionNotes: string | null;
 }
 
 interface Receipt {
@@ -41,7 +38,7 @@ interface Receipt {
   stockApplied: boolean;
   inspectedByName: string | null;
   inspectedAt: string | null;
-  items: { id: string; partNumber: string | null; description: string; ordered: number; arrived: number; quantity: string; unit: string | null; condition: string; notes: string | null }[];
+  items: { id: string; partNumber: string | null; description: string; ordered: number; arrived: number; quantity: string; rejectedQty: string; unit: string | null; condition: string; notes: string | null }[];
   claims: Claim[];
 }
 
@@ -56,7 +53,8 @@ interface Line {
   /** Still expected from the vendor before this receipt. */
   left: number;
   quantity: number;
-  condition: string;
+  /** Part of what arrived that does not match the PO and goes back to the vendor. */
+  rejected: number;
   notes: string;
 }
 
@@ -65,7 +63,7 @@ const fromOrder = (p: PurchaseOrderRow) => ({
   lines: p.items
     .map((i): Line => {
       const left = Math.max(Number(i.quantity) - Number(i.receivedQty), 0);
-      return { poItemId: i.id, productId: i.productId, partNumber: i.partNumber ?? "", description: i.description, unit: i.unit ?? "pcs", ordered: Number(i.quantity), left, quantity: left, condition: "good", notes: "" };
+      return { poItemId: i.id, productId: i.productId, partNumber: i.partNumber ?? "", description: i.description, unit: i.unit ?? "pcs", ordered: Number(i.quantity), left, quantity: left, rejected: 0, notes: "" };
     })
     .filter((l) => l.left > 0),
 });
@@ -81,15 +79,15 @@ const COUNTING: LineColumn<Line>[] = [
   text("Still on order", (l) => jumlah(l.left), { width: "104px", num: true }),
   { label: "Arrived", width: "100px", num: true, cell: (l, put) => <NumberInput value={l.quantity} onValue={(quantity) => put({ quantity })} /> },
   text("Unit", (l) => l.unit, { width: "78px" }),
-  { label: "Condition", width: "140px", cell: (l, put) => <Select value={l.condition} onChange={(e) => put({ condition: e.target.value })}>{Object.entries(CONDITION).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select> },
-  { label: "Note", width: "200px", cell: (l, put) => <Input value={l.notes} onChange={(e) => put({ notes: e.target.value })} /> },
+  { label: "Rejected", width: "100px", num: true, cell: (l, put) => <NumberInput value={l.rejected} max={l.quantity} onValue={(rejected) => put({ rejected })} /> },
+  { label: "Note", width: "220px", cell: (l, put) => <Input value={l.notes} placeholder={l.rejected > 0 ? "What is wrong with it" : undefined} onChange={(e) => put({ notes: e.target.value })} /> },
 ];
 const COUNTED: LineColumn<Line>[] = [
   goods,
   text("Ordered", (l) => jumlah(l.ordered), { width: "96px", num: true }),
   text("Arrived", (l) => jumlah(l.quantity), { width: "90px", num: true }),
   text("Unit", (l) => l.unit, { width: "78px" }),
-  { label: "Condition", width: "120px", cell: (l) => <span className="cell block">{l.condition === "good" ? word(CONDITION, l.condition) : <Badge tone="warning">{word(CONDITION, l.condition)}</Badge>}</span> },
+  { label: "Rejected", width: "96px", num: true, cell: (l) => <span className="cell block">{l.rejected > 0 ? <Badge tone="warning">{jumlah(l.rejected)}</Badge> : "-"}</span> },
   text("Note", (l) => l.notes || "-", { width: "200px" }),
 ];
 
@@ -108,6 +106,12 @@ export function GoodsReceiptForm({ id }: { id?: string }) {
 function Sheet({ record, order, warehouses }: { record?: Receipt; order?: PurchaseOrderRow; warehouses: WarehouseRow[] }) {
   const router = useRouter();
   const applied = !!record?.stockApplied;
+  const trouble = (d: { poId: string; lines: Line[] }) => {
+    if (!d.poId) return "Choose the PO whose goods have arrived.";
+    if (!d.lines.some((l) => l.quantity > 0)) return "Enter the quantity received for at least one item.";
+    const bare = applied ? undefined : d.lines.find((l) => l.rejected > 0 && !l.notes.trim());
+    return bare && `Write what is wrong with "${bare.description}", so Purchasing can claim it from the vendor.`;
+  };
   const form = useRecordForm({
     api: "/api/goods-receipts",
     list: "/supply-chain/goods-receipts",
@@ -118,13 +122,13 @@ function Sheet({ record, order, warehouses }: { record?: Receipt; order?: Purcha
       warehouseId: g ? g.warehouseId ?? "" : warehouses.length === 1 ? warehouses[0].id : "",
       receiptDate: isoDate(g && (g.stockApplied || !g.autoCreated) ? g.receiptDate : new Date()),
       notes: g?.notes ?? "",
-      lines: (g?.items ?? []).map((i): Line => ({ id: i.id, partNumber: i.partNumber ?? "", description: i.description, unit: i.unit ?? "", ordered: i.ordered, left: Math.max(i.ordered - i.arrived, 0), quantity: Number(i.quantity), condition: i.condition, notes: i.notes ?? "" })),
+      lines: (g?.items ?? []).map((i): Line => ({ id: i.id, partNumber: i.partNumber ?? "", description: i.description, unit: i.unit ?? "", ordered: i.ordered, left: Math.max(i.ordered - i.arrived, 0), quantity: Number(i.quantity), rejected: Number(i.rejectedQty) || (i.condition === "defect" ? Number(i.quantity) : 0), notes: i.notes ?? "" })),
       ...(order && fromOrder(order)),
     }),
-    body: ({ lines, ...d }) => ({ ...d, warehouseId: d.warehouseId || null, items: record ? lines : lines.filter((l) => l.quantity > 0) }),
-    check: (d) => (!d.poId ? "Choose the PO whose goods have arrived." : d.lines.some((l) => l.quantity > 0) ? undefined : "Enter the quantity received for at least one item."),
+    body: ({ lines, ...d }) => ({ ...d, warehouseId: d.warehouseId || null, items: (record ? lines : lines.filter((l) => l.quantity > 0)).map(({ rejected, ...l }) => ({ ...l, rejectedQty: rejected })) }),
+    check: trouble,
   });
-  const { draft, set, bind, pick, act, busy } = form;
+  const { draft, set, setError, bind, pick, act, busy } = form;
   const status = applied && record.status === "draft" ? "received" : record?.status ?? "draft";
 
   const choose = (poId: string, row?: PurchaseOrderRow) => {
@@ -137,13 +141,17 @@ function Sheet({ record, order, warehouses }: { record?: Receipt; order?: Purcha
   };
 
   const confirm = async () => {
+    const problem = trouble(draft);
+    if (problem) return setError(problem);
     const place = warehouses.find((w) => w.id === draft.warehouseId)?.name;
-    const short = draft.lines.filter((l) => l.quantity < l.left).length;
+    const refused = draft.lines.filter((l) => l.rejected > 0).length;
+    const short = draft.lines.filter((l) => l.quantity - l.rejected < l.left).length;
     const yes = await ask({
       title: `Confirm ${record?.receiptNumber}?`,
       text: [
-        place ? `Stock in ${place} goes up by the quantities received.` : "No warehouse is chosen, so stock does not go up.",
-        short > 0 ? `${counted(short, "item")} arrived short of the order; a new draft receipt is created for the rest.` : "",
+        place ? `Stock in ${place} goes up by the quantities that match the PO.` : "No warehouse is chosen, so stock does not go up.",
+        refused > 0 ? `${counted(refused, "item")} with rejected goods: Purchasing gets a claim to settle with the vendor.` : "",
+        short > 0 ? `${counted(short, "item")} still owed by the vendor; a new draft receipt is created for the rest.` : "",
         "After this, the quantities and warehouse cannot be changed.",
       ].filter(Boolean).join(" "),
       confirm: "Confirm goods arrived",
@@ -167,7 +175,7 @@ function Sheet({ record, order, warehouses }: { record?: Receipt; order?: Purcha
       kind="Goods receipt"
       listLabel="Goods receipts"
       api="/api/goods-receipts"
-      area={["purchasing"]}
+      area={["warehouse"]}
       type="GoodsReceipt"
       files
       status={{ kind: "GoodsReceipt", value: status }}
@@ -196,7 +204,7 @@ function Sheet({ record, order, warehouses }: { record?: Receipt; order?: Purcha
           : <Field label="Warehouse" hint={draft.warehouseId ? undefined : "Without a warehouse, stock does not go up."}><WarehousePicker {...pick("warehouseId")} known={record?.warehouse?.name} placeholder="Do not add to stock" /></Field>}
         {record?.inspectedByName && <Value label="Inspected by">{record.inspectedByName}{record.inspectedAt ? `, ${tanggal(record.inspectedAt)}` : ""}</Value>}
       </Section>
-      <Section title="Goods arrived" note={applied ? undefined : "Damaged goods do not enter stock. A vendor claim is created as soon as the inspection is recorded."}>
+      <Section title="Goods arrived" note={applied ? undefined : "Compare with the PO. Rejected goods do not enter stock, Purchasing claims them from the vendor."}>
         <Lines label="Goods arrived" lines={draft.lines} onChange={(lines) => set({ lines })} columns={applied ? COUNTED : COUNTING} empty="Choose the PO first." />
       </Section>
       <Section title="Note"><Textarea {...bind("notes")} rows={2} aria-label="Note" /></Section>
@@ -204,44 +212,14 @@ function Sheet({ record, order, warehouses }: { record?: Receipt; order?: Purcha
   );
 }
 
-const CLAIM = { open: { label: "Open", tone: "warning" }, resolved: { label: "Resolved", tone: "success" }, rejected: { label: "Cancelled", tone: "neutral" } } as const;
-
-/** Claim to the vendor for goods that came damaged or incomplete. */
+/** Claim to the vendor for goods that did not match the PO. */
 function ClaimCard({ claim }: { claim: Claim }) {
-  const mayEdit = useCanEdit(["purchasing"]);
-  const [busy, setBusy] = useState(false);
-  const state = CLAIM[claim.status];
-
-  const close = async (status: "resolved" | "rejected") => {
-    const done = status === "resolved";
-    const resolutionNotes = await askText({
-      title: done ? `Resolve claim ${claim.claimNumber}?` : `Cancel claim ${claim.claimNumber}?`,
-      input: { label: done ? "Vendor's resolution" : "Reason for cancelling", placeholder: done ? "For example: replacement of 2 pcs sent" : undefined },
-      confirm: done ? "Claim resolved" : "Cancel claim",
-      tone: done ? "default" : "danger",
-    });
-    if (resolutionNotes === null) return;
-    setBusy(true);
-    try {
-      await send(`/api/supplier-claims/${claim.id}`, "PUT", { status, resolutionNotes });
-      toast.success(done ? "Claim resolved" : "Claim cancelled");
-    } catch (reason) {
-      toast.error((reason as Error).message);
-    }
-    setBusy(false);
-  };
-
   return (
     <div className="sheet">
-      <Section title={`Vendor claim ${claim.claimNumber}`} tools={<Badge tone={state.tone}>{state.label}</Badge>}>
+      <Section title={`Vendor claim ${claim.claimNumber}`} tools={<StatusBadge kind="SupplierClaim" status={claim.status} />}>
         {claim.reason && <p>{claim.reason}</p>}
-        {claim.resolutionNotes && <p className="sec-note mt-1">Resolution: {claim.resolutionNotes}</p>}
-        {claim.status === "open" && mayEdit && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={busy} onClick={() => void close("resolved")}>Resolved by vendor</Button>
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void close("rejected")}>Cancel claim</Button>
-          </div>
-        )}
+        <p className="sec-note mt-1"><Link className="link" href="/supply-chain/claims">All vendor claims</Link></p>
+        <div className="mt-3"><ClaimActions claim={claim} /></div>
       </Section>
     </div>
   );

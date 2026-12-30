@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Ban, X } from "lucide-react";
+import { useCanView } from "@/components/permissions";
 import { OrderPicker, SupplierPicker } from "@/components/pickers";
-import { Field, Lines, Loaded, RecordPage, Section, type LineColumn } from "@/components/record";
+import { Field, Lines, Loaded, RecordPage, Section, Value, type LineColumn } from "@/components/record";
 import { LineText, lineTrouble, newGoods, quantityColumn, renames, times, unitColumn, type Goods } from "@/components/record/goods";
 import { bookOf, PartField, type Part } from "@/components/record/part-field";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,8 @@ interface Inquiry {
   neededDate: string | null;
   soId: string | null;
   salesOrder: { soNumber: string } | null;
+  rfq: { id: string; number: string } | null;
+  purchaseRequest: { id: string; requestNumber: string } | null;
   status: string;
   notes: string | null;
   vendors: { supplierId: string; supplier: { name: string } }[];
@@ -94,6 +97,7 @@ export function PriceInquiryForm({ id }: { id?: string }) {
 }
 
 function Sheet({ record }: { record?: Inquiry }) {
+  const seesSales = useCanView(["sales"]);
   const products = useChoices<Part>("/api/products");
   const [order, setOrder] = useState(record?.salesOrder?.soNumber ?? "");
   const form = useRecordForm({
@@ -222,6 +226,8 @@ function Sheet({ record }: { record?: Inquiry }) {
             }}
           />
         </Field>
+        {record?.rfq && <Value label="For customer RFQ">{seesSales ? <Link className="link" href={`/sales/rfq/${record.rfq.id}`}>{record.rfq.number}</Link> : record.rfq.number}</Value>}
+        {record?.purchaseRequest && <Value label="From request"><Link className="link" href={`/supply-chain/purchase-requests/${record.purchaseRequest.id}`}>{record.purchaseRequest.requestNumber}</Link></Value>}
         <Field label="Needed by"><Input {...bind("neededDate")} type="date" /></Field>
         <Field label="Note" wide><Textarea {...bind("notes")} rows={2} /></Field>
       </Section>

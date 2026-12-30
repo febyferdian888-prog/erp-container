@@ -23,6 +23,7 @@ interface Work {
 }
 
 interface SalesWork { quotations: { followUpOverdue: boolean }[]; quotationValue: number; delivery: { late: boolean }[]; deliveryItems: number; debt: unknown[]; invoicing: unknown[]; invoicingValue: number }
+interface StoreWork { request: unknown[]; ready: unknown[]; deliveries: { status: string }[]; low: unknown[] }
 interface FinanceWork { vendorBills: unknown[]; vendorBillTotal: number; vendorBillOverdueCount: number; overdueInvoiceCount: number; overdueInvoiceTotal: number }
 interface PurchasingWork { invoicing: unknown[]; goods: { deliveryDate: string | null }[]; goodsItems: number; grWaiting: number }
 
@@ -47,11 +48,13 @@ function WorkList({ perms }: { perms: Permissions }) {
   const approvals = useRecords<{ approvals: { canDecide: boolean }[] }>("/api/approvals?status=pending");
   const sales = useRecords<SalesWork>(view(["sales"]) ? "/api/sales/outstanding" : null);
   const queue = useRecords<unknown[]>(view(["purchasing"]) ? "/api/sales-orders/procurement-queue" : null);
-  const purchasing = useRecords<PurchasingWork>(view(["purchasing"]) ? "/api/purchase-orders/scm-summary" : null);
+  const store = useRecords<StoreWork>(can(perms, ["warehouse"], "edit") ? "/api/warehouse/work" : null);
+  const claims = useRecords<{ status: string }[]>(view(["purchasing"]) ? "/api/supplier-claims" : null);
+  const purchasing = useRecords<PurchasingWork>(view(["purchasing", "warehouse"]) ? "/api/purchase-orders/scm-summary" : null);
   const finance = useRecords<FinanceWork>(view(["finance"]) ? "/api/finance/tasks" : null);
   const reports = useRecords<unknown[]>(view(["finance"]) ? "/api/payment-reports?status=pending" : null);
 
-  const all = [approvals, sales, queue, purchasing, finance, reports];
+  const all = [approvals, sales, store, queue, claims, purchasing, finance, reports];
   const work: Work[] = [];
 
   if (approvals.data) {
@@ -72,13 +75,24 @@ function WorkList({ perms }: { perms: Permissions }) {
       { count: d.invoicing.length, label: "Orders not invoiced yet", note: rupiahShort(d.invoicingValue), href: "/sales?tab=invoice" },
     );
   }
+  if (store.data) {
+    const d = store.data;
+    const drafts = d.deliveries.filter((x) => x.status === "draft").length;
+    work.push(
+      { count: d.request.length, label: "Sales Orders with goods to request", href: "/warehouse?tab=request" },
+      { count: d.ready.length + drafts, label: "Shipments ready to leave", href: "/warehouse?tab=ship" },
+      { count: d.deliveries.length - drafts, label: "Delivery orders the customer has not signed", href: "/warehouse?tab=sign" },
+      { count: d.low.length, label: "Items at or below their minimum stock", href: "/warehouse?tab=low" },
+    );
+  }
+  if (claims.data) work.push({ count: claims.data.filter((c) => c.status === "open" || c.status === "returned").length, label: "Vendor claims to settle", href: "/supply-chain/claims" });
   if (queue.data) work.push({ count: queue.data.length, label: "Sales Orders with items still to buy", href: "/supply-chain?tab=order" });
   if (purchasing.data) {
     const d = purchasing.data;
     const late = d.goods.filter((g) => isPast(g.deliveryDate)).length;
     work.push(
-      { count: d.goods.length, label: "Purchase Orders awaiting goods", note: `${counted(d.goodsItems, "item")}`, late: late ? `${late} past the delivery date` : undefined, href: "/supply-chain?tab=goods" },
-      { count: d.invoicing.length, label: "Purchase Orders with bills not recorded", href: "/supply-chain?tab=billing" },
+      { count: d.goods.length, label: "Purchase Orders awaiting goods", note: `${counted(d.goodsItems, "item")}`, late: late ? `${late} past the delivery date` : undefined, href: view(["purchasing"]) ? "/supply-chain?tab=goods" : "/warehouse?tab=goods" },
+      ...(view(["purchasing"]) ? [{ count: d.invoicing.length, label: "Purchase Orders with bills not recorded", href: "/supply-chain?tab=billing" }] : []),
     );
   }
   if (finance.data) {

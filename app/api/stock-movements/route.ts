@@ -7,7 +7,7 @@ import { StockShortError } from "@/lib/workflow";
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing", "operational", "sales", "finance"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing", "operational", "sales", "finance"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

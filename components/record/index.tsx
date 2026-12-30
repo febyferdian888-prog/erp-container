@@ -63,6 +63,8 @@ interface Props {
   stages?: React.ReactNode;
   /** Buttons that move the document to its next stage. */
   actions?: React.ReactNode;
+  /** Links to the document that follows. Shown on a locked sheet and to other roles too, so each checks its own permission. */
+  follow?: React.ReactNode;
   /** Entity name in the database; turns on connected documents, history, and files. */
   type?: string;
   /** When connected documents are looked up under another name. */
@@ -82,7 +84,7 @@ interface Props {
 }
 
 /** One record on screen: control panel, stage arrows, sheet, and its files and history. */
-export function RecordPage({ form, title, kind, listLabel, api, area, locked, status, stages, actions, type, relatedType = type, files, history = !!type, notices, pdf, menu = [], remove, broad, after, children }: Props) {
+export function RecordPage({ form, title, kind, listLabel, api, area, locked, status, stages, actions, follow, type, relatedType = type, files, history = !!type, notices, pdf, menu = [], remove, broad, after, children }: Props) {
   const router = useRouter();
   const allowed = useCanEdit(area);
   const removable = useCanEdit(remove?.rule.area ?? []) && !!remove;
@@ -190,9 +192,9 @@ export function RecordPage({ form, title, kind, listLabel, api, area, locked, st
           {locked && allowed && <div className="note" data-tone="info"><CircleAlert aria-hidden="true" /><p>{locked}</p></div>}
           {notices}
           <form ref={element} className="sheet" noValidate={false} onKeyDown={holdEnter} onSubmit={(e) => { e.preventDefault(); if (saving) save(); }}>
-            {(status || stages || (actions && editable)) && (
+            {(status || stages || follow || (actions && editable)) && (
               <div className="sheet-bar">
-                <div className="sheet-actions">{editable && actions}</div>
+                <div className="sheet-actions">{editable && actions}{follow}</div>
                 {stages ?? (status && <Steps kind={status.kind} status={status.value} onMove={editable && !busy ? status.onMove : undefined} moves={status.moves} />)}
               </div>
             )}

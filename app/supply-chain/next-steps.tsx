@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useCanEdit } from "@/components/permissions";
 import { approvalsChanged } from "@/components/shell/pending-approvals";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
@@ -23,7 +24,7 @@ export interface OpenOrder {
   stage: PoStage;
 }
 
-const WAITS_FOR: Record<PoOwner, string> = { scm: "", director: "Waiting for the director", finance: "Waiting for finance", vendor: "Waiting for the vendor", none: "" };
+const WAITS_FOR: Record<PoOwner, string> = { scm: "", director: "Waiting for the Owner", finance: "Waiting for finance", vendor: "Waiting for the vendor", none: "" };
 
 const STEP = {
   send: { label: "Send to vendor", ask: "The PO becomes sent and its draft goods receipt is prepared. Make sure you have sent the PDF to the vendor.", done: "marked as sent to the vendor" },
@@ -64,6 +65,7 @@ export function NextSteps({ of, mayEdit }: { of: Source<OpenOrder>; mayEdit: boo
 }
 
 function OrderRow({ order: o, mayEdit }: { order: OpenOrder; mayEdit: boolean }) {
+  const mayReceive = useCanEdit(["warehouse"]);
   const { stage } = o;
   const href = `/supply-chain/purchase-orders/${o.id}`;
   const paid = money(o);
@@ -97,7 +99,7 @@ function OrderRow({ order: o, mayEdit }: { order: OpenOrder; mayEdit: boolean })
           {stage.action === "request_approval" && <ActButton act={submit}>{stage.approval === "rejected" ? "Request again" : "Request approval"}</ActButton>}
           {stage.action && stage.action !== "request_approval" && <ActButton act={() => advance(stage.action as keyof typeof STEP)}>{STEP[stage.action].label}</ActButton>}
           {(stage.key === "needs_bill" || stage.key === "dp_awaiting_vendor_bill") && <Button asChild size="sm" variant="soft"><Link href={`${href}#tagihan`}>Record bill</Link></Button>}
-          {stage.receiptId && <Button asChild size="sm" variant="outline"><Link href={`/supply-chain/goods-receipts/${stage.receiptId}`}>Check receipt</Link></Button>}
+          {stage.receiptId && <Button asChild size="sm" variant="outline"><Link href={`/supply-chain/goods-receipts/${stage.receiptId}`}>{mayReceive ? "Check receipt" : "View receipt"}</Link></Button>}
         </div>
       )}
     </>

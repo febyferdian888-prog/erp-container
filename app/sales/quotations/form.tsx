@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Ban, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { CustomerPicker } from "@/components/pickers";
 import { Approval, Field, Lines, Loaded, RecordPage, Section, Totals } from "@/components/record";
-import { amountColumn, goodsOf, lineTrouble, nameColumn, newPriced, partColumn, priceColumn, pricedOf, quantityColumn, sumOf, unitColumn, type PricedGoods } from "@/components/record/goods";
+import { amountColumn, goodsOf, lineTrouble, nameColumn, newPriced, partColumn, priceColumn, pricedOf, quantityColumn, sumOf, times, unitColumn, type PricedGoods } from "@/components/record/goods";
 import { TermsField } from "@/components/record/terms-field";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
@@ -58,26 +58,50 @@ interface SourceRfq {
   number: string;
   customerId: string;
   description: string | null;
-  items: { description: string; quantity: string; unit: string | null; notes: string | null }[];
+  items: { id: string; partNumber: string | null; description: string; quantity: string; unit: string | null; notes: string | null }[];
 }
 
 interface Line extends PricedGoods {
   specification: string;
   notes: string;
+  /** Price a vendor gave for this line of the RFQ. */
+  cost?: Sourced;
+}
+
+interface Sourced {
+  rfqItemId: string;
+  chosen: boolean;
+  vendor: string | null;
+  unitPrice: number | null;
+  leadTimeDays: number | null;
 }
 
 const blank = (): Line => ({ ...newPriced, specification: "", notes: "" });
-const COLUMNS = [partColumn<Line>(), nameColumn<Line>({ key: "specification", label: "Specification" }, { key: "notes", label: "Note" }), quantityColumn<Line>(), unitColumn<Line>(), priceColumn<Line>(), amountColumn<Line>()];
+const PRICE = priceColumn<Line>();
+
+/** Selling price, with what the vendor asked for the same goods below it. */
+function PriceCell({ line, put, row }: { line: Line; put: (patch: Partial<Line>) => void; row: number }) {
+  const { cost } = line;
+  return (
+    <>
+      <NumberInput money value={line.unitPrice} aria-label={`${PRICE.label}, line ${row}`} onValue={(unitPrice) => put({ unitPrice, subtotal: times(line.quantity, unitPrice) })} />
+      {cost?.unitPrice != null && <p className="part-hint" data-tone="info">Vendor {rupiah(cost.unitPrice)}, {cost.vendor}{cost.leadTimeDays ? `, ${counted(cost.leadTimeDays, "day")}` : ""}</p>}
+    </>
+  );
+}
+
+const COLUMNS = [partColumn<Line>(), nameColumn<Line>({ key: "specification", label: "Specification" }, { key: "notes", label: "Note" }), quantityColumn<Line>(), unitColumn<Line>(), { ...PRICE, cell: (line: Line, put: (patch: Partial<Line>) => void, i: number) => <PriceCell line={line} put={put} row={i + 1} /> }, amountColumn<Line>()];
 
 export function QuotationForm({ id }: { id?: string }) {
   const from = useSearchParams();
   const rfqId = id ? null : from.get("rfqId");
   const record = useRecords<Quotation>(id ? `/api/quotations/${id}` : null);
   const rfq = useRecords<SourceRfq>(rfqId ? `/api/rfqs/${rfqId}` : null);
-  return <Loaded of={[record, rfq]}>{() => <Sheet record={record.data} rfq={rfq.data} customerId={from.get("customerId") ?? ""} />}</Loaded>;
+  const prices = useRecords<{ items: Sourced[] }>(rfqId ? `/api/rfqs/${rfqId}/sourcing` : null);
+  return <Loaded of={[record, rfq, prices]}>{() => <Sheet record={record.data} rfq={rfq.data} prices={prices.data?.items} customerId={from.get("customerId") ?? ""} />}</Loaded>;
 }
 
-function Sheet({ record, rfq, customerId }: { record?: Quotation; rfq?: SourceRfq; customerId: string }) {
+function Sheet({ record, rfq, prices, customerId }: { record?: Quotation; rfq?: SourceRfq; prices?: Sourced[]; customerId: string }) {
   const form = useRecordForm({
     api: "/api/quotations",
     list: "/sales/quotations",
@@ -96,13 +120,13 @@ function Sheet({ record, rfq, customerId }: { record?: Quotation; rfq?: SourceRf
       lines: q?.items.length
         ? q.items.map((i): Line => ({ ...pricedOf(i), specification: i.specification ?? "", notes: i.notes ?? "" }))
         : rfq?.items.length
-          ? rfq.items.map((i): Line => ({ ...blank(), ...goodsOf(i), notes: i.notes ?? "" }))
+          ? rfq.items.map((i): Line => ({ ...blank(), ...goodsOf(i), notes: i.notes ?? "", cost: prices?.find((p) => p.rfqItemId === i.id) }))
           : [blank()],
     }),
     body: ({ lines, ...d }) => ({
       ...d,
       rfqId: record ? undefined : rfq?.id,
-      items: lines.map((l, i) => ({ ...l, lineNumber: i + 1, specification: l.specification || null })),
+      items: lines.map(({ cost: _, ...l }, i) => ({ ...l, lineNumber: i + 1, specification: l.specification || null })),
     }),
     check: (d) => (!d.customerId ? "Choose the customer first." : lineTrouble(d.lines, { part: !record })),
   });

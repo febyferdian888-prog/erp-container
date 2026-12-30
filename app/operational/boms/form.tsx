@@ -49,7 +49,7 @@ export function BomForm({ id }: { id?: string }) {
 
 function Sheet({ record, products }: { record?: Bom; products: Material[] }) {
   const projectId = useSearchParams().get("projectId") ?? "";
-  const mayRequest = useCanEdit(["purchasing"]);
+  const mayRequest = useCanEdit(["warehouse"]);
   const form = useRecordForm({
     api: "/api/boms",
     list: "/operational/boms",

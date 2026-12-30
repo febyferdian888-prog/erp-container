@@ -8,7 +8,7 @@ import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {

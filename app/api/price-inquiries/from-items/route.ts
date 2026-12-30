@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { getAccess, guard } from "@/lib/rbac";
 import { nextNumber } from "@/lib/document-number";
+import { requestFor } from "@/lib/purchase-link";
 import { loadSoCoverage } from "@/lib/so-procurement";
 import { counted } from "@/lib/format";
 
@@ -56,6 +57,7 @@ export async function POST(req: NextRequest) {
         title: single ? `Prices for ${usable[0].salesOrder.soNumber}` : `Prices for ${counted(usable.length, "item")} from ${counted(new Set(usable.map((i) => i.soId)).size, "SO")}`,
         inquiryDate: now,
         soId: single ? usable[0].soId : null,
+        prId: single ? await requestFor(prisma, companyId, usable.map((i) => i.id)) : null,
         notes: `From items not ordered yet: ${[...new Set(usable.map((i) => i.salesOrder.soNumber))].join(", ")}`,
         createdBy: access!.email,
         items: {

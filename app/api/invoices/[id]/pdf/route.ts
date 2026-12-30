@@ -11,7 +11,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["finance"], "view"); if (denied) return denied; }
+    { const denied = await guard(["sales", "finance"], "view"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {

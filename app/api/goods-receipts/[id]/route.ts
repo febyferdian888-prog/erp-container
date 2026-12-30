@@ -3,15 +3,14 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
-import { nextNumber } from "@/lib/document-number";
-import { applyGoodsReceiptToStock, ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
+import { acceptedQty, applyGoodsReceiptToStock, countedLine, CountError, ensureAutoGoodsReceipt, openClaim } from "@/lib/goods-receipt";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -56,7 +55,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -81,12 +80,17 @@ export async function PUT(
     const enteringQcDone = QC_DONE_STATUSES.includes(status) && !existing.inspectedByName;
 
     const goodsReceipt = await prisma.$transaction(async (tx) => {
-      // While still a draft, SCM can correct quantities/condition before confirming.
+      if (isConfirming) {
+        // Two clicks at the same moment must not add the goods to stock twice.
+        const [now] = await tx.$queryRaw<{ stockApplied: boolean }[]>`SELECT "stockApplied" FROM "goods_receipts" WHERE "id" = ${id} FOR UPDATE`;
+        if (now?.stockApplied) throw new CountError("This receipt has already been confirmed. Reload the page.");
+      }
+      // While still a draft, Warehouse can correct quantities before confirming.
       if (items && !existing.stockApplied) {
         for (const it of items) {
           await tx.goodsReceiptItem.update({
             where: { id: it.id },
-            data: { quantity: it.quantity, condition: it.condition, notes: it.notes },
+            data: countedLine(it),
           });
         }
         await tx.goodsReceipt.update({
@@ -114,31 +118,13 @@ export async function PUT(
       if (isConfirming) {
         await applyGoodsReceiptToStock(
           tx,
-          { id: updated.id, poId: existing.poId, warehouseId: updated.warehouseId, receiptNumber: updated.receiptNumber },
+          { id: updated.id, companyId: existing.companyId, poId: existing.poId, warehouseId: updated.warehouseId, receiptNumber: updated.receiptNumber },
           updated.items,
           session.user!.email!
         );
+        await openClaim(tx, { id, companyId: existing.companyId, poId: existing.poId }, updated.items, session.user!.email!);
         // If this only covered part of the PO, raise a fresh draft for what's still outstanding.
         await ensureAutoGoodsReceipt(tx, existing.poId, session.user!.email!);
-      }
-
-      const hasIssueItems = updated.items.some((i) => i.condition === "defect" || i.condition === "partial");
-      const needsClaim = QC_DONE_STATUSES.includes(status) && hasIssueItems;
-      if (needsClaim && existing.purchaseOrder.supplierId) {
-        const alreadyClaimed = await tx.supplierClaim.findFirst({ where: { grId: id } });
-        if (!alreadyClaimed) {
-          await tx.supplierClaim.create({
-            data: {
-              companyId: existing.companyId,
-              grId: id,
-              supplierId: existing.purchaseOrder.supplierId,
-              claimNumber: await nextNumber(tx, "CLM", existing.companyId),
-              status: "open",
-              reason: "Created automatically because damaged or incomplete goods were found during inspection.",
-              createdBy: user?.id || null,
-            },
-          });
-        }
       }
 
       return updated;
@@ -146,6 +132,7 @@ export async function PUT(
 
     return NextResponse.json(goodsReceipt);
   } catch (error) {
+    if (error instanceof CountError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("PUT /api/goods-receipts/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -156,7 +143,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -174,7 +161,7 @@ export async function DELETE(
           if (item.poItemId) {
             await tx.purchaseOrderItem.update({
               where: { id: item.poItemId },
-              data: { receivedQty: { decrement: Number(item.quantity) } },
+              data: { receivedQty: { decrement: acceptedQty(item) } },
             });
           }
 
@@ -192,6 +179,8 @@ export async function DELETE(
       }
 
       await tx.goodsReceipt.update({ where: { id }, data: { deletedAt: new Date() } });
+      // The claim was about goods on this receipt, which no longer counts.
+      await tx.supplierClaim.deleteMany({ where: { grId: id, status: "open" } });
       if (!gr.stockApplied) return;
 
       const poItems = await tx.purchaseOrderItem.findMany({ where: { poId: gr.poId } });

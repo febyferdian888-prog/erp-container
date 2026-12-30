@@ -50,7 +50,7 @@ interface Props {
 /** Part number box: suggests registered products and points out numbers that are not registered. */
 export function PartField({ value, onChange, "aria-label": name }: Props) {
   const products = useChoices<Part>("/api/products");
-  const mayRegister = useCanEdit(["purchasing", "operational"]);
+  const mayRegister = useCanEdit(["warehouse", "purchasing", "operational"]);
   const book = products.data ? bookOf(products.data) : undefined;
   const part = value.trim();
   const missing = !!book && !!part && !book.parts.has(normPart(part));

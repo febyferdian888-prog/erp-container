@@ -50,7 +50,7 @@ export default function StockMovementsPage() {
         { key: "gudang", label: "Warehouse", of: (m) => m.warehouse.name },
       ]}
       board={false}
-      create={{ label: "New movement", href: "/supply-chain/stock/movements/new", area: ["purchasing"] }}
+      create={{ label: "New movement", href: "/supply-chain/stock/movements/new", area: ["warehouse"] }}
       empty="Every stock in, stock out, and count adjustment is recorded here."
     />
   );

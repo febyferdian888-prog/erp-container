@@ -35,7 +35,7 @@ export function Approval({ type, id, passed }: { type: "PurchaseOrder" | "Quotat
   const waiting = data.tiers.find((t) => t.status === "pending")?.role ?? "Owner";
   const chain = data.tiers.length > 1 ? ` in order from ${data.tiers.map((t) => t.role).join(", then ")}` : ` from ${data.tiers[0]?.role ?? "Owner"}`;
   const text = {
-    none: `Its value of ${rupiah(data.amount)} is above the ${rupiah(data.threshold)} limit. It needs approval${chain} before it can leave Draft.`,
+    none: `Its value of ${rupiah(data.amount)} reaches the ${rupiah(data.threshold)} limit. It needs approval${chain} before it can leave Draft.`,
     pending: `Waiting for approval by ${waiting} or an Admin.`,
     approved: "Approved. The document may be sent.",
     rejected: `Rejected${data.approval?.notes ? `: ${data.approval.notes}` : ""}. Edit the document, then request approval again.`,

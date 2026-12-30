@@ -95,7 +95,7 @@ export function computeCoverage(soId: string, soItems: SoItemRow[], pos: PoRow[]
 
 export async function loadSoCoverage(db: Db, soIds: string[]): Promise<Record<string, SoCoverage>> {
   if (!soIds.length) return {};
-  const [soItems, pos] = await Promise.all([
+  const [soItems, pos, current, asked] = await Promise.all([
     db.salesOrderItem.findMany({
       where: { soId: { in: soIds } },
       select: { id: true, soId: true, lineNumber: true, partNumber: true, description: true, unit: true, quantity: true },
@@ -116,11 +116,25 @@ export async function loadSoCoverage(db: Db, soIds: string[]): Promise<Record<st
         items: { select: { soItemId: true, quantity: true } },
       },
     }),
+    db.salesOrder.findMany({ where: { id: { in: soIds }, flow: { not: null } }, select: { id: true } }),
+    db.purchaseRequestItem.findMany({
+      where: { soItemId: { not: null }, purchaseRequest: { soId: { in: soIds }, deletedAt: null, status: { in: ["approved", "converted_to_po"] } } },
+      select: { soItemId: true, quantity: true },
+    }),
   ]);
+  const isCurrent = new Set(current.map((o) => o.id));
+  const requested = new Map<string, number>();
+  for (const a of asked) if (a.soItemId) requested.set(a.soItemId, (requested.get(a.soItemId) ?? 0) + Number(a.quantity));
 
   const out: Record<string, SoCoverage> = {};
   for (const id of soIds) {
-    out[id] = computeCoverage(id, soItems.filter((i) => i.soId === id), pos);
+    const cover = computeCoverage(id, soItems.filter((i) => i.soId === id), pos);
+    // Warehouse decides what has to be bought: only what it requested is Purchasing's to order.
+    if (isCurrent.has(id)) {
+      cover.items = cover.items.map((i) => ({ ...i, outstandingQty: Math.max(0, (requested.get(i.id) ?? 0) - i.orderedQty) }));
+      cover.outstandingItems = cover.items.filter((i) => i.outstandingQty > 0).length;
+    }
+    out[id] = cover;
   }
   return out;
 }

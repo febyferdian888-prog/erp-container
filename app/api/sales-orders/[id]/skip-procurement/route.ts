@@ -6,7 +6,7 @@ import { guard } from "@/lib/rbac";
 
 export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["purchasing", "warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await params;
@@ -18,6 +18,9 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     });
     if (!membership) return NextResponse.json({ error: "No access" }, { status: 403 });
 
+    if ((await prisma.salesOrder.findUnique({ where: { id }, select: { flow: true } }))?.flow != null) {
+      return NextResponse.json({ error: "Warehouse already checked the stock for this order. Cancel its Purchase Request if the goods are no longer needed." }, { status: 400 });
+    }
     await prisma.salesOrder.update({ where: { id }, data: { procurementSkippedAt: new Date() } });
     return NextResponse.json({ success: true });
   } catch (error) {

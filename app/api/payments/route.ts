@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { recalcInvoiceStatus } from "@/lib/workflow";
 import { syncJournal } from "@/lib/accounting";
 import { nextNumber } from "@/lib/document-number";
+import { assertOpen, lockedResponse, paymentLock } from "@/lib/flow-gate";
 import { guard } from "@/lib/rbac";
 import { referenceCompanyId, userHasCompanyAccess } from "@/lib/company-access";
 
@@ -81,6 +82,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (referenceId) assertOpen(await paymentLock(prisma, await prisma.invoice.findUniqueOrThrow({ where: { id: referenceId } })));
+
     const paymentNumber = await nextNumber(prisma, "KW", companyId);
 
     const payment = await prisma.$transaction(async (tx) => {
@@ -116,6 +119,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(payment, { status: 201 });
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("POST /api/payments error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

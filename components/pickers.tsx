@@ -66,7 +66,7 @@ export const SupplierPicker = pickerOf<SupplierRow>({
 export interface WarehouseRow { id: string; code: string; name: string }
 export const WarehousePicker = pickerOf<WarehouseRow>({
   url: "/api/warehouses", placeholder: "Choose a warehouse", choice: (w) => ({ value: w.id, label: w.name, note: w.code }),
-  href: (id) => `/supply-chain/warehouses/${id}`, create: { label: "New warehouse", href: "/supply-chain/warehouses/new", area: ["purchasing"] },
+  href: (id) => `/supply-chain/warehouses/${id}`, create: { label: "New warehouse", href: "/supply-chain/warehouses/new", area: ["warehouse"] },
 });
 
 export interface ProjectRow { id: string; projectNumber: string; projectName: string }

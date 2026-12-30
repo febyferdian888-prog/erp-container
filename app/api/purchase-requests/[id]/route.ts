@@ -3,14 +3,16 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { withPartNumbers } from "@/lib/part-registry";
-import { guard } from "@/lib/rbac";
+import { getAccess, guard } from "@/lib/rbac";
+import { userHasCompanyAccess } from "@/lib/company-access";
+import { RequestError, requestLines } from "@/lib/purchase-request";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -22,6 +24,7 @@ export async function GET(
       include: {
         project: { select: { id: true, projectName: true } },
         items: { orderBy: { lineNumber: "asc" } },
+        salesOrder: { select: { id: true, soNumber: true, customer: { select: { name: true } } } },
         purchaseOrders: { where: { deletedAt: null }, select: { id: true, poNumber: true } },
       },
     });
@@ -37,87 +40,70 @@ export async function GET(
   }
 }
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+const refuse = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+/** The request when this user may change it, with the POs already made from it. */
+async function editable(id: string) {
+  const access = await getAccess();
+  const pr = await prisma.purchaseRequest.findFirst({
+    where: { id, deletedAt: null },
+    include: { purchaseOrders: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { poNumber: true } } },
+  });
+  return pr && access && (await userHasCompanyAccess(prisma, access.userId, pr.companyId)) ? pr : null;
+}
+
+const STATUSES = ["draft", "approved", "cancelled"];
+
+export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const { id } = await params;
-    const body = await req.json();
-    const {
-      projectId,
-      requestDate,
-      requiredDate,
-      requestedBy,
-      department,
-      status,
-      notes,
-      items,
-    } = body;
+    const pr = await editable(id);
+    if (!pr) return refuse("Purchase request not found", 404);
 
+    const { projectId, requestDate, requiredDate, requestedBy, department, status, notes, items } = await req.json();
+    const orders = pr.purchaseOrders.map((p) => p.poNumber).join(", ");
+    if (status && status !== pr.status) {
+      if (!STATUSES.includes(status)) return refuse("Unknown status");
+      if (orders) return refuse(`Purchasing already made ${orders} from this request. Change or cancel the PO instead.`);
+    }
+    if (items && orders) return refuse(`Purchasing already made ${orders} from this request, so its items can no longer be changed.`);
+
+    const lines = items ? await requestLines(prisma, pr.companyId, pr.soId, items) : null;
     const purchaseRequest = await prisma.purchaseRequest.update({
       where: { id },
       data: {
-        projectId: projectId || null,
+        projectId: projectId === undefined ? undefined : projectId || null,
         requestDate: requestDate ? new Date(requestDate) : undefined,
-        requiredDate: requiredDate ? new Date(requiredDate) : null,
+        requiredDate: requiredDate === undefined ? undefined : requiredDate ? new Date(requiredDate) : null,
         requestedBy,
         department,
         status,
         notes,
-        ...(items
-          ? {
-              items: {
-                deleteMany: {},
-                create: items.map((item: any, index: number) => ({
-                  productId: item.productId || null,
-                  lineNumber: index + 1,
-                  description: item.description,
-                  quantity: item.quantity,
-                  unit: item.unit,
-                  estimatedPrice: item.estimatedPrice || 0,
-                  notes: item.notes,
-                })),
-              },
-            }
-          : {}),
+        ...(lines ? { items: { deleteMany: {}, create: lines } } : {}),
       },
       include: { items: true },
     });
 
     return NextResponse.json(purchaseRequest);
   } catch (error) {
+    if (error instanceof RequestError) return refuse(error.message);
     console.error("PUT /api/purchase-requests/[id] error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return refuse("Internal server error", 500);
   }
 }
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const { id } = await params;
-    await prisma.purchaseRequest.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-
+    const pr = await editable(id);
+    if (!pr) return refuse("Purchase request not found", 404);
+    if (pr.purchaseOrders.length) return refuse(`Purchasing already made ${pr.purchaseOrders.map((p) => p.poNumber).join(", ")} from this request, so it cannot be deleted.`);
+    await prisma.purchaseRequest.update({ where: { id }, data: { deletedAt: new Date() } });
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("DELETE /api/purchase-requests/[id] error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return refuse("Internal server error", 500);
   }
 }

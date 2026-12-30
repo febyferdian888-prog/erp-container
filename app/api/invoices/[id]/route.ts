@@ -3,7 +3,9 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcInvoiceStatus, recalcSalesOrderStatus } from "@/lib/workflow";
-import { guard } from "@/lib/rbac";
+import { getAccess, guard } from "@/lib/rbac";
+import { can } from "@/lib/rbac-shared";
+import { assertOpen, invoicingLock, lockedResponse } from "@/lib/flow-gate";
 import { parseTaxInvoiceNumber } from "@/lib/tax-invoice";
 import { itemsMissing } from "@/lib/items-sent";
 
@@ -12,7 +14,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["finance"], "view"); if (denied) return denied; }
+    { const denied = await guard(["sales", "finance"], "view"); if (denied) return denied; }
     const { id } = await params;
     const invoice = await prisma.invoice.findUnique({
       where: { id },
@@ -38,7 +40,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["finance"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["sales", "finance"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
@@ -59,7 +61,11 @@ export async function PUT(
 
     const body = await req.json();
     { const refused = itemsMissing(body); if (refused) return refused; }
-    const { items, invoiceDate, dueDate, ppnPercent, pphAmount, pphProofNumber, pphProofDate, taxInvoiceNumber, taxInvoiceDate, ...rest } = body;
+    const { items, invoiceDate, dueDate, ppnPercent, pphAmount, pphProofNumber, pphProofDate, taxInvoiceNumber, taxInvoiceDate, ...sent } = body;
+    // The process fields have their own routes and are never taken from the form.
+    const { flow: _flow, validatedAt: _at, validatedByName: _by, paidAmount: _paid, soId: _so, companyId: _company, ...rest } = sent;
+    const access = await getAccess();
+    const finance = !!access && can(access.perms, ["finance"], "edit");
 
     const lineItems = (items || []).map((item: any) => ({
       lineNumber: item.lineNumber,
@@ -75,13 +81,13 @@ export async function PUT(
     const ppn = ppnPercent ?? Number(invoice.ppnPercent);
     const taxAmount = (subtotal * ppn) / 100;
     const grandTotal = subtotal + taxAmount;
-    const newPph = pphAmount === undefined ? Number(invoice.pphAmount) : Math.min(Math.max(Number(pphAmount) || 0, 0), grandTotal);
+    const newPph = pphAmount === undefined || !finance ? Number(invoice.pphAmount) : Math.min(Math.max(Number(pphAmount) || 0, 0), grandTotal);
     const pphDelta = newPph - Number(invoice.pphAmount);
 
     // Faktur pajak: the nomor is unique per company. An invoice with PPN cannot be
     // validated (draft -> sent) before it carries one.
     let fpData: Record<string, unknown> = {};
-    if (taxInvoiceNumber !== undefined) {
+    if (taxInvoiceNumber !== undefined && finance) {
       const raw = String(taxInvoiceNumber ?? "").trim();
       if (!raw) {
         fpData = { taxInvoiceNumber: null, taxInvoiceDate: null, taxInvoiceCheckedBy: null, taxInvoiceCheckedAt: null };
@@ -102,13 +108,20 @@ export async function PUT(
     }
     const nextFp = "taxInvoiceNumber" in fpData ? (fpData.taxInvoiceNumber as string | null) : invoice.taxInvoiceNumber;
     if (rest.status === "sent" && invoice.status === "draft" && ppn > 0 && !nextFp) {
-      return NextResponse.json({ error: "Enter the tax invoice number before marking the invoice as sent." }, { status: 400 });
+      return NextResponse.json({ error: finance ? "Enter the tax invoice number before marking the invoice as sent." : "Finance has not entered the tax invoice number yet. The invoice can be sent after that." }, { status: 400 });
     }
+
+    if (rest.status === "sent" && invoice.status === "draft" && invoice.flow !== null) {
+      assertOpen(await invoicingLock(prisma, invoice.soId));
+    }
+    // The customer confirmed another amount than the one now on the invoice.
+    const reopened = invoice.validatedAt && (rest.status === "draft" || Math.abs(grandTotal - Number(invoice.grandTotal)) > 0.5);
 
     const updated = await prisma.invoice.update({
       where: { id },
       data: {
         ...rest,
+        ...(reopened ? { validatedAt: null, validatedByName: null } : {}),
         ...fpData,
         invoiceDate: invoiceDate ? new Date(invoiceDate) : undefined,
         dueDate: dueDate ? new Date(dueDate) : null,
@@ -136,6 +149,8 @@ export async function PUT(
 
     return NextResponse.json(updated);
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("PUT /api/invoices/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -146,7 +161,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["finance"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["sales", "finance"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {

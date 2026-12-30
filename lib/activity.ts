@@ -1,3 +1,4 @@
+import { isRule, RULES } from "@/lib/flow";
 import { rupiah, tanggal } from "@/lib/format";
 import { EXECUTION, GENDER, LEAVE, MARITAL, METHOD, word } from "@/lib/labels";
 import type { Area } from "@/lib/rbac-shared";
@@ -13,11 +14,11 @@ export interface ActivityItem {
 
 /** Whose view rights open the history of each kind of record. */
 export const HISTORY_AREA: Record<string, Area[]> = {
-  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales"], Delivery: ["sales"], Customer: ["sales"],
-  Invoice: ["finance"], Payment: ["finance"],
+  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales"], Delivery: ["sales", "warehouse"], Customer: ["sales"],
+  Invoice: ["sales", "finance"], Payment: ["finance"],
   Bill: ["finance", "purchasing"],
-  PurchaseRequest: ["purchasing"], PurchaseOrder: ["purchasing"], GoodsReceipt: ["purchasing"], PriceInquiry: ["purchasing"], Supplier: ["purchasing"], Warehouse: ["purchasing"],
-  Product: ["operational", "purchasing"],
+  PurchaseRequest: ["purchasing", "warehouse"], PurchaseOrder: ["purchasing"], GoodsReceipt: ["purchasing", "warehouse"], PriceInquiry: ["purchasing"], Supplier: ["purchasing"], Warehouse: ["purchasing", "warehouse"],
+  Product: ["operational", "purchasing", "warehouse"],
   Project: ["operational"], WorkOrder: ["operational"],
   Employee: ["hr"],
 };
@@ -57,6 +58,8 @@ const MORE: Record<string, { label: string; kind: Kind }> = {
   executionMethod: field("Carried out by"), estimatedCostToComplete: field("Remaining cost estimate", "money"), estimatedCostNote: field("Remaining cost note"),
   shipmentByName: field("Shipped by"), acknowledgedByName: field("Acknowledged by"), stockApplied: field("Stock recorded", "yes"), autoCreated: field("Created automatically", "yes"),
   procurementSkippedAt: field("Procurement skipped", "date"), deliveryDebtAt: field("Back order since", "date"), deliveryDebtNote: field("Back order note"),
+  issuedAt: field("Goods issued", "date"), receivedAt: field("Signed by the customer", "date"), validatedAt: field("Confirmed by the customer", "date"), validatedByName: field("Confirmed by"),
+  returnedAt: field("Sent back", "date"), returnReference: field("Return reference"), reason: field("Reason"), minimumStock: field("Minimum level"),
   role: field("Role"), member: field("User"),
 };
 
@@ -124,6 +127,7 @@ export const LOGGED: Record<string, { label: string; page?: string }> = {
   Invoice: { label: "Invoice", page: "/finance/invoices" }, Payment: { label: "Payment" }, Bill: { label: "Vendor bill", page: "/supply-chain/bills" },
   PurchaseRequest: { label: "Purchase Request", page: "/supply-chain/purchase-requests" }, PriceInquiry: { label: "Price comparison", page: "/supply-chain/price-inquiries" },
   PurchaseOrder: { label: "Purchase Order", page: "/supply-chain/purchase-orders" }, GoodsReceipt: { label: "Goods receipt", page: "/supply-chain/goods-receipts" },
+  SupplierClaim: { label: "Vendor claim" }, StageException: { label: "Exception" },
   Supplier: { label: "Vendor", page: "/supply-chain/suppliers" }, Warehouse: { label: "Warehouse", page: "/supply-chain/warehouses" }, Product: { label: "Product", page: "/operational/products" },
   Project: { label: "Project", page: "/operational/projects" }, WorkOrder: { label: "Work order", page: "/operational/work-orders" }, Employee: { label: "Employee", page: "/hr/employees" },
   Approval: { label: "Approval" }, Attachment: { label: "Attachments" }, UserMembership: { label: "Team member" }, Account: { label: "Password" }, Export: { label: "Data download" }, Import: { label: "Import data" },
@@ -173,7 +177,7 @@ export function describeLog(row: LogRow & { entityType: string; entityId: string
     who: row.user?.name || row.user?.email || (row.actorLabel ? `${row.actorLabel} (automatic)` : "System"),
     action: row.action,
     type,
-    name: row.description || String(before.member ?? after.member ?? names.get(row.entityId) ?? ""),
+    name: (type === "StageException" && isRule(row.description) ? RULES[row.description].allows : row.description) || String(before.member ?? after.member ?? names.get(row.entityId) ?? ""),
     href: page && row.action !== "DELETE" ? `${page}/${row.entityId}` : null,
     changes: keys.filter((k) => k in FIELDS || k in MORE).map((k) => ({ label: (FIELDS[k] ?? MORE[k]).label, from: said(k, before[k]), to: said(k, after[k]) })).filter((c) => c.from !== c.to),
     relinked: row.action === "UPDATE" ? keys.filter((k) => k in LINKS).map((k) => LINKS[k]) : [],

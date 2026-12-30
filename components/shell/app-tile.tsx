@@ -25,6 +25,12 @@ const GLYPH: Record<AppKey, React.ReactNode> = {
       <path d="M12 3.5v3M3.5 12.5h8v8h-8zM12.5 12.5h8v8h-8zM7.5 12.5v2.6M16.5 12.5v2.6" />
     </>
   ),
+  gudang: (
+    <>
+      <path d="M3.4 9.6 12 4.2l8.6 5.4v10.6H3.4z" {...soft} />
+      <path d="M3.4 20.2V9.6L12 4.2l8.6 5.4v10.6M7.4 20.2v-7.4h9.2v7.4M7.4 16.4h9.2" />
+    </>
+  ),
   operasional: (
     <>
       <rect x="3" y="11.5" width="18" height="8.5" rx="1" {...soft} />

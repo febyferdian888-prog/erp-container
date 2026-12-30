@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Ban, Receipt, RotateCcw } from "lucide-react";
 import { CustomerPicker, OrderPicker, type OrderRow } from "@/components/pickers";
-import { Field, Lines, Loaded, RecordPage, Section, Totals } from "@/components/record";
+import { useCanEdit } from "@/components/permissions";
+import { Field, Lines, Loaded, RecordPage, Section, Totals, Value } from "@/components/record";
+import { FlowNotes, SignOff, useFlow } from "@/components/record/flow";
 import { amountColumn, lineTrouble, nameColumn, newPriced, partColumn, priceColumn, pricedOf, quantityColumn, sumOf, unitColumn, type PricedGoods } from "@/components/record/goods";
 import { PphFields } from "@/components/record/pph-fields";
 import { TermsField } from "@/components/record/terms-field";
@@ -15,7 +17,7 @@ import { ask } from "@/lib/dialog";
 import { counted, addDays, isoDate, rupiah, tanggal } from "@/lib/format";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { dueDateFor } from "@/lib/payment-terms";
-import { useRecords } from "@/lib/records";
+import { send, useRecords } from "@/lib/records";
 import { REMOVAL } from "@/lib/removal";
 import { formatTaxInvoiceNumber } from "@/lib/tax-invoice";
 import { useRecordForm } from "@/lib/use-record-form";
@@ -48,6 +50,9 @@ interface Invoice {
   taxInvoiceNumber: string | null;
   taxInvoiceDate: string | null;
   status: string;
+  validatedByName: string | null;
+  validatedAt: string | null;
+  flow: number | null;
   notes: string | null;
   items: Item[];
 }
@@ -68,6 +73,7 @@ export function InvoiceForm({ id }: { id?: string }) {
 }
 
 function Sheet({ record, order }: { record?: Invoice; order?: Order }) {
+  const taxes = useCanEdit(["finance"]);
   const form = useRecordForm({
     api: "/api/invoices",
     list: "/finance/invoices",
@@ -96,10 +102,15 @@ function Sheet({ record, order }: { record?: Invoice; order?: Order }) {
       ...(record ? { taxInvoiceNumber, taxInvoiceDate: taxInvoiceDate || null, status: record.status } : {}),
       items: lines.map((l, i) => ({ ...l, lineNumber: i + 1 })),
     }),
-    check: (d) => (!d.customerId ? "Choose the customer first." : lineTrouble(d.lines, { part: !record && !d.soId })),
+    check: (d) => (!record && !d.soId ? "Choose the Sales Order to invoice." : !d.customerId ? "Choose the customer first." : lineTrouble(d.lines, { part: !record && !d.soId })),
   });
   const { draft, set, bind, pick, num, act, busy } = form;
   const status = record?.status ?? "draft";
+  const flow = useFlow("Invoice", record?.id);
+  const source = useFlow("SalesOrder", record ? undefined : draft.soId || undefined);
+  const current = !!record && record.flow !== null;
+  const collecting = !["draft", "cancelled"].includes(status);
+  const open = !flow?.locks.some((l) => l.rule === "invoice.validation");
   const sum = sumOf(draft.lines);
   const ppn = (sum * draft.ppnPercent) / 100;
   const total = sum + ppn;
@@ -134,22 +145,23 @@ function Sheet({ record, order }: { record?: Invoice; order?: Order }) {
       kind="Sales invoice"
       listLabel="Invoices"
       api="/api/invoices"
-      area={["finance"]}
+      area={["sales", "finance"]}
       type="Invoice"
       files
       status={{ kind: "Invoice", value: status }}
       pdf={record && `/api/invoices/${record.id}/pdf`}
-      notices={record && (
+      notices={!record ? <FlowNotes state={source} ahead only={["order.delivery"]} /> : (
         <>
+          {collecting || status === "draft" ? <FlowNotes state={flow} only={status === "draft" ? ["order.delivery"] : ["invoice.validation"]} /> : null}
           {money.isOverdue && <p className="note" data-tone="danger">Overdue by {counted(money.daysOverdue, "day")} (since {tanggal(draft.dueDate)}). Balance due {rupiah(money.balanceDue)}.</p>}
           {money.paymentState === "overpaid" && !money.isCancelled && <p className="note" data-tone="warning">Payments exceed the invoice by {rupiah(money.overpaidAmount)}. The difference belongs to the customer and is not a receivable.</p>}
-          {status === "draft" && draft.ppnPercent > 0 && !draft.taxInvoiceNumber.trim() && <p className="note" data-tone="info">Enter the tax invoice number before marking this invoice as sent.</p>}
+          {status === "draft" && draft.ppnPercent > 0 && !draft.taxInvoiceNumber.trim() && <p className="note" data-tone="info">{taxes ? "Enter the tax invoice number before marking this invoice as sent." : "Finance enters the tax invoice number, then this invoice can be sent."}</p>}
         </>
       )}
       actions={record && (
         <>
-          {status === "draft" && <Button type="button" disabled={!!busy} onClick={() => act({ status: "sent" }, "Invoice marked as sent")}>Mark as sent</Button>}
-          {!["draft", "cancelled"].includes(status) && money.balanceDue > 0.5 && <Button asChild><Link href={`/finance/kwitansi/new?invoiceId=${record.id}`}>Record payment</Link></Button>}
+          {status === "draft" && (taxes || !draft.ppnPercent || draft.taxInvoiceNumber.trim()) && <Button type="button" disabled={!!busy} onClick={() => act({ status: "sent" }, "Invoice marked as sent")}>Mark as sent</Button>}
+          {collecting && taxes && open && money.balanceDue > 0.5 && <Button asChild><Link href={`/finance/kwitansi/new?invoiceId=${record.id}`}>Record payment</Link></Button>}
         </>
       )}
       menu={record && [
@@ -158,11 +170,30 @@ function Sheet({ record, order }: { record?: Invoice; order?: Order }) {
         ...(status !== "cancelled" ? [{ label: "Cancel invoice", icon: Ban, onSelect: cancel, edits: true }] : []),
       ]}
       remove={record && { rule: REMOVAL.Invoice, row: record }}
-      after={record && status !== "draft" && status !== "cancelled" && <PaymentReports invoiceId={record.id} left={money.balanceDue} />}
+      after={record && collecting && (
+        <>
+          {current && (
+            <SignOff
+              title="Confirmed by the customer"
+              note="Record who at the customer agreed that the invoice and tax invoice are correct. Payments can be recorded after that."
+              area={["sales", "finance"]}
+              nameLabel="Confirmed by"
+              dateLabel="Date confirmed"
+              confirm="Record confirmation"
+              signed={record.validatedAt ? { name: record.validatedByName, date: record.validatedAt } : null}
+              signedText="Invoice confirmed by"
+              onSign={(name, date) => send(`/api/invoices/${record.id}/validate`, "POST", { name, date })}
+              done="Customer confirmation recorded"
+              onUndo={() => send(`/api/invoices/${record.id}/validate`, "POST", { undo: true })}
+            />
+          )}
+          <PaymentReports invoiceId={record.id} left={money.balanceDue} />
+        </>
+      )}
     >
       <Section fields>
         {!record && (
-          <Field label="From Sales Order" hint="The customer and items are copied automatically." wide>
+          <Field label="Sales Order" required hint="The customer and items are copied automatically." wide>
             <OrderPicker value={draft.soId} onChange={(soId, row) => set(row ? fromOrder(row as Order) : { soId })} only={(o) => o.status !== "cancelled"} />
           </Field>
         )}
@@ -183,13 +214,14 @@ function Sheet({ record, order }: { record?: Invoice; order?: Order }) {
       </Section>
       <Section title="Tax and notes" fields>
         <Field label="PPN (%)"><NumberInput {...num("ppnPercent")} max={100} /></Field>
-        {record && (
+        {record && !taxes && <Value label="Tax invoice">{record.taxInvoiceNumber ? `${formatTaxInvoiceNumber(record.taxInvoiceNumber)}${record.taxInvoiceDate ? `, ${tanggal(record.taxInvoiceDate)}` : ""}` : "Not entered by Finance yet"}</Value>}
+        {record && taxes && (
           <>
             <Field label="Tax invoice number" hint={draft.ppnPercent > 0 ? "17 digits from Coretax, required before the invoice is marked as sent." : "Not needed for invoices without PPN."}><Input {...bind("taxInvoiceNumber")} inputMode="numeric" placeholder="04002600012345678" /></Field>
             <Field label="Tax invoice date"><Input {...bind("taxInvoiceDate")} type="date" /></Field>
           </>
         )}
-        <PphFields
+        {taxes && <PphFields
           label="PPh 23 withheld (Rp)"
           hint="Fill this in if the customer withholds PPh and transfers only the remainder."
           amount={draft.pphAmount}
@@ -197,7 +229,7 @@ function Sheet({ record, order }: { record?: Invoice; order?: Order }) {
           base={sum}
           proof={bind("pphProofNumber")}
           proofDate={bind("pphProofDate")}
-        />
+        />}
         <Field label="Note" wide><Textarea {...bind("notes")} rows={2} /></Field>
       </Section>
     </RecordPage>

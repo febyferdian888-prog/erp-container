@@ -36,7 +36,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing", "operational"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing", "operational"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
@@ -73,7 +73,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing", "operational"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing", "operational"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {

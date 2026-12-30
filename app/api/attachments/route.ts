@@ -17,9 +17,9 @@ const ALLOWED_EXT = ["pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "xls", 
 
 
 const TYPE_AREA: Record<string, Area[]> = {
-  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales"], Delivery: ["sales"],
-  Invoice: ["finance"], Payment: ["finance"], PaymentReport: ["sales", "finance"],
-  PurchaseRequest: ["purchasing"], PurchaseOrder: ["purchasing"], GoodsReceipt: ["purchasing"], PriceInquiry: ["purchasing"],
+  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales"], Delivery: ["sales", "warehouse"],
+  Invoice: ["sales", "finance"], Payment: ["finance"], PaymentReport: ["sales", "finance"],
+  PurchaseRequest: ["purchasing", "warehouse"], PurchaseOrder: ["purchasing"], GoodsReceipt: ["purchasing", "warehouse"], PriceInquiry: ["purchasing"],
   Bill: ["finance", "purchasing"], Project: ["operational"], WorkOrder: ["operational"],
 };
 

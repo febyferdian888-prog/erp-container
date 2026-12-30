@@ -77,7 +77,7 @@ export default function InvoicesPage() {
           { label: "No tax invoice number yet", value: String(missing.length), hint: "invoices with PPN", filter: "tanpa-faktur" },
         ];
       }}
-      create={{ label: "New invoice", href: "/finance/invoices/new", area: ["finance"] }}
+      create={{ label: "New invoice", href: "/finance/invoices/new", area: ["sales", "finance"] }}
       actions={(i) => [{ label: "Download PDF", icon: FileDown, href: `/api/invoices/${i.id}/pdf`, external: true }]}
       remove={REMOVAL.Invoice}
       empty="Create invoices from Sales Orders that have been delivered, so the items, prices, and taxes are filled in for you."

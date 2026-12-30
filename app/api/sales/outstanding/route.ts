@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { daysPast, isPast } from "@/lib/due";
 import { percentOf } from "@/lib/format";
 import { guard } from "@/lib/rbac";
+import { ISSUED } from "@/lib/stock-check";
 import { loadSoProgress } from "@/lib/so-progress";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -65,10 +66,10 @@ export async function GET() {
     const orders = await prisma.salesOrder.findMany({
       where: { companyId: { in: companyIds }, deletedAt: null, status: { not: "cancelled" } },
       select: {
-        id: true, soNumber: true, poNumber: true, poDate: true, deliveryDate: true, deliveryDebtAt: true, deliveryDebtNote: true,
+        id: true, flow: true, soNumber: true, poNumber: true, poDate: true, deliveryDate: true, deliveryDebtAt: true, deliveryDebtNote: true,
         customer: { select: { name: true } },
         items: { select: { id: true, lineNumber: true, partNumber: true, description: true, quantity: true, unit: true, subtotal: true }, orderBy: { lineNumber: "asc" } },
-        deliveries: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { items: { select: { partNumber: true, description: true, quantity: true } } } },
+        deliveries: { where: ISSUED, select: { items: { select: { partNumber: true, description: true, quantity: true } } } },
         invoices: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true } },
       },
       orderBy: { poDate: "asc" },
@@ -99,6 +100,8 @@ export async function GET() {
         deliveryDate: o.deliveryDate,
         late: isPast(o.deliveryDate, now),
         stage: progress[o.id]?.label ?? "-",
+        current: o.flow !== null,
+        ready: ["ready_to_ship", "partial_delivery", "partial_received"].includes(progress[o.id]?.key ?? ""),
         hasDelivery: o.deliveries.length > 0,
         debtAt: o.deliveryDebtAt,
         debtNote: o.deliveryDebtNote,
@@ -108,7 +111,8 @@ export async function GET() {
     const debt = deliveryAll.filter((d) => !!d.debtAt);
 
     const invoicing = open
-      .filter((o) => o.invoices.length === 0)
+      // Orders under the current process come here once their goods are delivered.
+      .filter((o) => o.invoices.length === 0 && (o.flow === null || ["waiting_signature", "waiting_invoice"].includes(progress[o.id]?.key ?? "")))
       .map((o) => {
         const delivered = o.deliveries.reduce((s, d) => s + d.items.reduce((a, i) => a + Number(i.quantity), 0), 0);
         const ordered = o.items.reduce((s, i) => s + Number(i.quantity), 0);
@@ -119,6 +123,7 @@ export async function GET() {
           customerName: o.customer.name,
           value: r2(o.items.reduce((s, i) => s + Number(i.subtotal), 0)),
           deliveredShare: percentOf(delivered, ordered),
+          signed: o.flow === null || progress[o.id]?.key === "waiting_invoice",
           stage: progress[o.id]?.label ?? "-",
           poDate: o.poDate,
           items: o.items.map((i) => ({ description: i.description, quantity: Number(i.quantity), unit: i.unit })),

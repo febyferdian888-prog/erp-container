@@ -12,7 +12,7 @@ import { applyGoodsReceiptToStock, ensureAutoGoodsReceipt } from "@/lib/goods-re
 // and re-syncs the waiting draft receipt to whatever is still outstanding.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.id || !session.user.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await params;
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         },
         include: { items: true },
       });
-      await applyGoodsReceiptToStock(tx, { id: gr.id, poId: po.id, warehouseId: gr.warehouseId, receiptNumber: gr.receiptNumber }, gr.items, session.user!.email!);
+      await applyGoodsReceiptToStock(tx, { id: gr.id, companyId: po.companyId, poId: po.id, warehouseId: gr.warehouseId, receiptNumber: gr.receiptNumber }, gr.items, session.user!.email!);
       await ensureAutoGoodsReceipt(tx, po.id, session.user!.email!);
       return gr;
     });

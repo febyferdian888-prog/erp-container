@@ -74,7 +74,7 @@ function Sheet({ record, units, categories, sku }: { record?: Product; units: Un
       kind={record ? record.sku : "Product or service"}
       listLabel="Products & parts"
       api="/api/products"
-      area={["operational", "purchasing"]}
+      area={["operational", "purchasing", "warehouse"]}
       type="Product"
       notices={record && !record.isActive && <p className="note" data-tone="warning">This product is inactive. Reactivate it from the menu at the top right if it is sold again.</p>}
       menu={record && [

@@ -4,11 +4,13 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { nextNumber } from "@/lib/document-number";
 import { withPartNumbers } from "@/lib/part-registry";
-import { guard } from "@/lib/rbac";
+import { getAccess, guard } from "@/lib/rbac";
+import { userHasCompanyAccess } from "@/lib/company-access";
+import { RequestError, requestLines } from "@/lib/purchase-request";
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -33,6 +35,7 @@ export async function GET(req: NextRequest) {
       include: {
         project: { select: { id: true, projectName: true } },
         items: { orderBy: { lineNumber: "asc" } },
+        salesOrder: { select: { id: true, soNumber: true, customer: { select: { name: true } } } },
         purchaseOrders: { where: { deletedAt: null }, select: { id: true, poNumber: true } },
       },
       orderBy: [{ createdAt: "desc" }, { requestNumber: "desc" }],
@@ -49,67 +52,43 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/** Warehouse asks for goods; with `submit` the request goes straight to Purchasing. */
 export async function POST(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
+    const access = await getAccess();
     const body = await req.json();
-    const {
-      companyId,
-      projectId,
-      requestDate,
-      requiredDate,
-      requestedBy,
-      department,
-      notes,
-      items,
-    } = body;
+    const { companyId, projectId, soId, requestDate, requiredDate, requestedBy, department, notes, items, submit } = body;
 
     if (!companyId || !requestDate || !items?.length) {
-      return NextResponse.json(
-        { error: "Enter the request date and at least one item." },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Enter the request date and at least one item." }, { status: 400 });
     }
+    if (!access || !(await userHasCompanyAccess(prisma, access.userId, companyId))) return NextResponse.json({ error: "No company access" }, { status: 403 });
 
+    const lines = await requestLines(prisma, companyId, soId || null, items);
     const requestNumber = await nextNumber(prisma, "PR", companyId);
-
     const purchaseRequest = await prisma.purchaseRequest.create({
       data: {
         companyId,
         projectId: projectId || null,
+        soId: soId || null,
         requestNumber,
         requestDate: new Date(requestDate),
         requiredDate: requiredDate ? new Date(requiredDate) : null,
         requestedBy,
         department,
         notes,
-        createdBy: session.user.email,
-        items: {
-          create: items.map((item: any, index: number) => ({
-            productId: item.productId || null,
-            lineNumber: index + 1,
-            description: item.description,
-            quantity: item.quantity,
-            unit: item.unit,
-            estimatedPrice: item.estimatedPrice || 0,
-            notes: item.notes,
-          })),
-        },
+        status: submit ? "approved" : "draft",
+        createdBy: access.email,
+        items: { create: lines },
       },
       include: { items: true },
     });
 
     return NextResponse.json(purchaseRequest, { status: 201 });
   } catch (error) {
+    if (error instanceof RequestError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("POST /api/purchase-requests error:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

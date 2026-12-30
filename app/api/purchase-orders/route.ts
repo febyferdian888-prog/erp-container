@@ -4,12 +4,14 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { nextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
+import { FLOW } from "@/lib/flow";
+import { requestFor, settleRequest } from "@/lib/purchase-link";
 import { loadPoStages } from "@/lib/po-workflow";
 import { findUnlinkedProductLines, unlinkedProductMessage, withPartNumbers } from "@/lib/part-registry";
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -116,13 +118,16 @@ export async function POST(req: NextRequest) {
       || (sourceSoIds.length && (await prisma.salesOrder.findFirst({ where: { id: { in: sourceSoIds }, projectId: { not: null } }, select: { projectId: true } }))?.projectId)
       || null;
 
+    const request = prId || (await requestFor(prisma, companyId, items.map((i: any) => i.soItemId)));
+
     const purchaseOrder = await prisma.$transaction(async (tx) => {
       const po = await tx.purchaseOrder.create({
         data: {
           companyId,
           supplierId,
           projectId: project,
-          prId: prId || null,
+          prId: request,
+          flow: FLOW,
           soId: sourceSoIds[0] || null,
           sources: { create: sourceSoIds.map((id) => ({ soId: id })) },
           poNumber,
@@ -153,12 +158,7 @@ export async function POST(req: NextRequest) {
         include: { items: true, supplier: true },
       });
 
-      if (prId) {
-        await tx.purchaseRequest.update({
-          where: { id: prId },
-          data: { status: "converted_to_po" },
-        });
-      }
+      await settleRequest(tx, request);
 
       return po;
     });

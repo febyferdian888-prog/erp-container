@@ -44,7 +44,7 @@ export default function GoodsReceiptsPage() {
       date={{ label: "Date received", of: (g) => g.receiptDate }}
       filters={[{ label: "Inspections", options: [{ key: "perlu-dicek", label: "Needs checking, not in stock yet", test: unchecked }] }]}
       groups={[{ key: "vendor", label: "Vendor", of: (g) => g.purchaseOrder.supplier.name }]}
-      create={{ label: "New goods receipt", href: "/supply-chain/goods-receipts/new", area: ["purchasing"] }}
+      create={{ label: "New goods receipt", href: "/supply-chain/goods-receipts/new", area: ["warehouse"] }}
       actions={(g) => [{ label: "Download PDF", icon: FileDown, href: `/api/goods-receipts/${g.id}/pdf`, external: true }]}
       remove={REMOVAL.GoodsReceipt}
       empty="Goods receipts are created from a Purchase Order when vendor goods arrive. Stock goes up only after the quantities are confirmed."

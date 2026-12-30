@@ -20,6 +20,8 @@ async function load(id: string) {
     where: { id },
     include: {
       salesOrder: { select: { id: true, soNumber: true, poNumber: true } },
+      rfq: { select: { id: true, number: true } },
+      purchaseRequest: { select: { id: true, requestNumber: true } },
       vendors: { include: { supplier: { select: { id: true, code: true, name: true } } }, orderBy: { createdAt: "asc" } },
       items: {
         orderBy: { lineNumber: "asc" },

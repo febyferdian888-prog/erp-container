@@ -68,7 +68,7 @@ function Sheet({ warehouses, products, stocks, productId }: { warehouses: Wareho
   const unit = product?.unit?.code ?? "";
 
   return (
-    <RecordPage form={form} title="New stock movement" kind="Stock movement" listLabel="Stock movements" area={["purchasing"]}>
+    <RecordPage form={form} title="New stock movement" kind="Stock movement" listLabel="Stock movements" area={["warehouse"]}>
       <Section fields>
         <div className="field field-wide" role="radiogroup" aria-labelledby="mutasi-jenis">
           <span className="field-label" id="mutasi-jenis">Type</span>

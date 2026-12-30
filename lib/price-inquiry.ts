@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db";
 import { nextNumber } from "@/lib/document-number";
+import { FLOW } from "@/lib/flow";
+import { requestFor, settleRequest } from "@/lib/purchase-link";
 import { normPart } from "@/lib/part-match";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -55,10 +57,13 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
     });
     const poSoIds = [...new Set(items.map((i) => (i.soItemId ? soOfItem.get(i.soItemId) : undefined)).filter((v): v is string => !!v))];
     if (!poSoIds.length && inquiry.soId) poSoIds.push(inquiry.soId);
+    const prId = inquiry.prId ?? (await requestFor(prisma, inquiry.companyId, items.map((i) => i.soItemId)));
     const po = await prisma.purchaseOrder.create({
       data: {
         companyId: inquiry.companyId,
         supplierId,
+        prId,
+        flow: FLOW,
         soId: poSoIds[0] ?? inquiry.soId,
         sources: { create: poSoIds.map((soId) => ({ soId })) },
         poNumber,
@@ -70,6 +75,7 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
       },
     });
     await prisma.priceInquiryItem.updateMany({ where: { id: { in: items.map((i) => i.id) } }, data: { poId: po.id } });
+    await settleRequest(prisma, prId);
     created.push({ id: po.id, poNumber, supplierId, total: r2(lines.reduce((s, l) => s + l.data.subtotal, 0)), lines: lines.length });
   }
 

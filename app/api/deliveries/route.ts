@@ -3,12 +3,14 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { formatMdaDeliveryNumber, nextDeliverySequence } from "@/lib/document-number";
-import { applyDeliveryStock, recalcSalesOrderStatus, StockShortError } from "@/lib/workflow";
+import { recalcSalesOrderStatus } from "@/lib/workflow";
+import { deliveryLines, DeliveryLineError } from "@/lib/delivery-lines";
+import { FLOW } from "@/lib/flow";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["sales"], "view"); if (denied) return denied; }
+    { const denied = await guard(["sales", "warehouse"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -43,7 +45,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    { const denied = await guard(["sales"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -62,7 +64,6 @@ export async function POST(req: NextRequest) {
       shippingAddress,
       shipmentByName,
       acknowledgedByName,
-      receivedByName,
       notes,
       items,
     } = body;
@@ -75,15 +76,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
 
-    if (soId) {
-      const dup = await prisma.delivery.findFirst({
-        where: { soId, deletedAt: null, status: { not: "cancelled" } },
-        select: { deliveryNumber: true },
-      });
-      if (dup) {
-        return NextResponse.json({ error: `This Sales Order already has delivery order ${dup.deliveryNumber}. Cancel or delete it first if you want to create it again.` }, { status: 400 });
-      }
+    if (!soId) {
+      return NextResponse.json({ error: "Choose the Sales Order these goods are for." }, { status: 400 });
     }
+    const checked = await deliveryLines(prisma, { companyId, soId }, items);
 
     const delDate = new Date(deliveryDate);
     const existingDeliveryNumbers = (
@@ -106,31 +102,23 @@ export async function POST(req: NextRequest) {
           shippingAddress,
           shipmentByName,
           acknowledgedByName,
-          receivedByName,
           notes,
           status: "draft",
+          flow: FLOW,
           createdBy: session.user.email!,
           items: {
-            create: (items || []).map((item: any, index: number) => ({
-              lineNumber: item.lineNumber ?? index + 1,
-              partNumber: item.partNumber,
-              description: item.description,
-              quantity: item.quantity,
-              unit: item.unit,
-              notes: item.notes,
-            })),
+            create: checked,
           },
         },
         include: { customer: true, items: true },
       });
-      await applyDeliveryStock(tx, created, created.items, session.user.email!);
       await recalcSalesOrderStatus(tx, created.soId);
       return created;
     }, { timeout: 30000, maxWait: 10000 });
 
     return NextResponse.json(delivery, { status: 201 });
   } catch (error) {
-    if (error instanceof StockShortError) {
+    if (error instanceof DeliveryLineError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("POST /api/deliveries error:", error);

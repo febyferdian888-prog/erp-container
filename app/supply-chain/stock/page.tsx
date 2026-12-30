@@ -1,6 +1,12 @@
 "use client";
 
+import { SlidersHorizontal } from "lucide-react";
+import { useCanEdit } from "@/components/permissions";
 import { DataView, type Column, type StatusSource } from "@/components/data-view";
+import { askText } from "@/lib/dialog";
+import { jumlah } from "@/lib/format";
+import { change } from "@/lib/records";
+import { toast } from "@/lib/toast";
 
 interface StockRow {
   id: string;
@@ -34,7 +40,21 @@ const status: StatusSource<StockRow> = {
   ],
 };
 
+async function setMinimum(s: StockRow) {
+  const typed = await askText({
+    title: `Minimum level of ${s.product.sku}`,
+    text: `Warehouse is told to reorder when ${s.product.name} reaches this level. It is ${jumlah(s.minimumStock)} ${s.product.unit.code} now; 0 means no minimum.`,
+    input: { label: `Minimum (${s.product.unit.code})`, placeholder: "10" },
+    confirm: "Save minimum",
+  });
+  if (typed === null) return;
+  const minimumStock = Number(typed.trim().replace(/\./g, "").replace(",", "."));
+  if (!Number.isFinite(minimumStock) || minimumStock < 0) toast.error("Enter a number of zero or more.");
+  else await change(`/api/stock/${s.id}`, "PUT", { minimumStock }, "Minimum level saved");
+}
+
 export default function StockPage() {
+  const mayEdit = useCanEdit(["warehouse"]);
   return (
     <DataView<StockRow>
       title="Stock"
@@ -46,6 +66,7 @@ export default function StockPage() {
       searchHint="Search code, item name, or warehouse"
       status={status}
       groups={[{ key: "gudang", label: "Warehouse", of: (s) => s.warehouse.name }]}
+      actions={mayEdit ? (s) => [{ label: "Set minimum level", icon: SlidersHorizontal, onSelect: () => void setMinimum(s) }] : undefined}
       board={false}
       defaultSort="-quantity"
       kpis={(rows) => [
@@ -54,7 +75,7 @@ export default function StockPage() {
         { label: "Out of stock", value: String(rows.filter((s) => status.of(s) === "habis").length), hint: "has a minimum level, none left", filter: "habis" },
         { label: "Empty", value: String(rows.filter((s) => status.of(s) === "kosong").length), hint: "no minimum level", filter: "kosong" },
       ]}
-      create={{ label: "Stock movement", href: "/supply-chain/stock/movements/new", area: ["purchasing"] }}
+      create={{ label: "Stock movement", href: "/supply-chain/stock/movements/new", area: ["warehouse"] }}
       empty="Stock fills up when goods receipts are confirmed. For opening balances, use a stock movement."
     />
   );

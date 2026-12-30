@@ -75,9 +75,9 @@ export function derivePoStage(f: Facts): PoStage {
   if (f.status === "cancelled") return { ...base, key: "cancelled", label: "Cancelled", next: "-", action: null, tone: "red" };
 
   if (f.status === "draft") {
-    if (f.approval === "pending") return { ...base, key: "awaiting_approval", label: "Waiting for approval", next: "Waiting for the director's approval", action: null, tone: "amber" };
+    if (f.approval === "pending") return { ...base, key: "awaiting_approval", label: "Waiting for approval", next: "Waiting for the Owner's approval", action: null, tone: "amber" };
     if (f.approval === "none" || f.approval === "rejected") {
-      return { ...base, key: "needs_approval", label: f.approval === "rejected" ? "Approval rejected" : "Draft", next: f.approval === "rejected" ? "Correct the PO, then request approval again" : "Request the director's approval", action: "request_approval", tone: f.approval === "rejected" ? "red" : "slate" };
+      return { ...base, key: "needs_approval", label: f.approval === "rejected" ? "Approval rejected" : "Draft", next: f.approval === "rejected" ? "Correct the PO, then request approval again" : "Request the Owner's approval", action: "request_approval", tone: f.approval === "rejected" ? "red" : "slate" };
     }
     return { ...base, key: "approved", label: "Approved", next: "Send the PO to the vendor", action: "send", tone: "blue" };
   }

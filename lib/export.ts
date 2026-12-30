@@ -170,7 +170,7 @@ export const DATASETS: Dataset[] = [
     }),
   },
   {
-    key: "deliveries", label: "Delivery Orders", group: "Sales", area: "sales", dated: true,
+    key: "deliveries", label: "Delivery Orders", group: "Sales", area: "warehouse", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.delivery, include: { customer: true, salesOrder: true, warehouse: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "deliveryDate",
       sheet: "Delivery Orders", itemSheet: "DO Item", numberKey: "deliveryNumber",
@@ -194,7 +194,7 @@ export const DATASETS: Dataset[] = [
     },
   },
   {
-    key: "purchase-requests", label: "Purchase Requests", group: "Procurement & stock", area: "purchasing", dated: true,
+    key: "purchase-requests", label: "Purchase Requests", group: "Procurement & stock", area: "warehouse", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.purchaseRequest, include: { project: true, items: { orderBy: { lineNumber: "asc" } } }, dateField: "requestDate",
       sheet: "Purchase Requests", itemSheet: "PR Item", numberKey: "requestNumber", headExtras: (r) => ({ Project: r.project?.projectName ?? null }),
@@ -234,7 +234,7 @@ export const DATASETS: Dataset[] = [
     }),
   },
   {
-    key: "goods-receipts", label: "Goods receipts", group: "Procurement & stock", area: "purchasing", dated: true,
+    key: "goods-receipts", label: "Goods receipts", group: "Procurement & stock", area: "warehouse", dated: true,
     load: (ctx) => withItems(ctx, {
       model: prisma.goodsReceipt, include: { purchaseOrder: true, warehouse: true, items: true }, dateField: "receiptDate",
       sheet: "Goods Receipts", itemSheet: "GR Item", numberKey: "receiptNumber",
@@ -242,7 +242,7 @@ export const DATASETS: Dataset[] = [
     }),
   },
   {
-    key: "stock-movements", label: "Stock movements", group: "Procurement & stock", area: "purchasing", dated: true,
+    key: "stock-movements", label: "Stock movements", group: "Procurement & stock", area: "warehouse", dated: true,
     load: async (ctx) => {
       const rows = await prisma.stockMovement.findMany({
         where: { warehouse: co(ctx), ...range("createdAt", ctx) },

@@ -38,7 +38,7 @@ export default function DeliveriesPage() {
       status={statusOf("Delivery")}
       date={{ label: "Delivery date", of: (d) => d.deliveryDate }}
       groups={[{ key: "pelanggan", label: "Customer", of: (d) => d.customer.name }]}
-      create={{ label: "New Delivery order", href: "/sales/delivery/new", area: ["sales"] }}
+      create={{ label: "New Delivery order", href: "/sales/delivery/new", area: ["warehouse"] }}
       actions={(d) => [{ label: "Download PDF", icon: FileDown, href: `/api/deliveries/${d.id}/pdf`, external: true }]}
       remove={REMOVAL.Delivery}
       empty="Delivery orders are created from a Sales Order when the goods are ready to ship. Open the order, then choose Create delivery order."

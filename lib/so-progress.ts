@@ -1,6 +1,7 @@
 import { loadSoCoverage } from "./so-procurement";
 import type { Prisma } from "@prisma/client";
 import { counted } from "@/lib/format";
+import { ISSUED, loadOrderStock, type LineStock, type OrderStock } from "./stock-check";
 
 export type SoProgressTone = "slate" | "indigo" | "amber" | "blue" | "green" | "red";
 
@@ -20,6 +21,27 @@ export interface SoProgressFacts {
   poStatuses: string[];
   uncoveredItems?: number;
   deliveryDebt?: boolean;
+  /** Orders under the current process: what is on the shelf, coming, or not asked for yet. */
+  goods?: { ready: number; coming: number; short: number; shortItems: number };
+  /** The customer signed every delivery order that left. */
+  signed?: boolean;
+}
+
+/** Orders under the current process follow the goods: stock first, a request only for what is missing. */
+function deriveCurrent(f: SoProgressFacts, goods: NonNullable<SoProgressFacts["goods"]>): SoProgress {
+  if (f.status === "draft") return { key: "draft", label: "Draft, not confirmed", tone: "slate" };
+  const fullyDelivered = f.hasDelivery && f.deliveredQty >= f.orderedQty;
+  if (fullyDelivered) {
+    if (!f.signed) return { key: "waiting_signature", label: "Awaiting customer signature", tone: "amber" };
+    return f.hasInvoice ? { key: "done", label: "Completed", tone: "green" } : { key: "waiting_invoice", label: "Awaiting invoice", tone: "blue" };
+  }
+  if (goods.short > 0) {
+    return goods.ready > 0 || goods.coming > 0 || f.hasDelivery
+      ? { key: "partial_purchasing", label: `${counted(goods.shortItems, "item")} not requested yet`, tone: "amber" }
+      : { key: "needs_purchasing", label: "Needs a Purchase Request", tone: "slate" };
+  }
+  if (goods.coming > 0) return goods.ready > 0 ? { key: "partial_received", label: "Goods partly arrived", tone: "indigo" } : { key: "waiting_vendor", label: "Awaiting vendor goods", tone: "indigo" };
+  return f.hasDelivery ? { key: "partial_delivery", label: "Partly shipped, rest ready", tone: "amber" } : { key: "ready_to_ship", label: "Goods ready to ship", tone: "indigo" };
 }
 
 export function deriveSoProgress(f: SoProgressFacts): SoProgress {
@@ -27,6 +49,8 @@ export function deriveSoProgress(f: SoProgressFacts): SoProgress {
 
   // Closed by hand (e.g. non-PKP customer, no delivery note or invoice on record).
   if (f.status === "invoiced" && !f.hasInvoice && !f.hasDelivery) return { key: "done", label: "Complete (closed manually)", tone: "green" };
+
+  if (f.goods) return deriveCurrent(f, f.goods);
 
   const fullyDelivered = f.hasDelivery && f.deliveredQty >= f.orderedQty;
 
@@ -62,11 +86,11 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
   const [orders, deliveries, invoices, pos] = await Promise.all([
     db.salesOrder.findMany({
       where: { id: { in: soIds } },
-      select: { id: true, status: true, procurementSkippedAt: true, deliveryDebtAt: true, items: { select: { quantity: true } } },
+      select: { id: true, companyId: true, flow: true, status: true, procurementSkippedAt: true, deliveryDebtAt: true, items: { select: { quantity: true } } },
     }),
     db.delivery.findMany({
-      where: { soId: { in: soIds }, deletedAt: null, status: { not: "cancelled" } },
-      select: { soId: true, items: { select: { quantity: true } } },
+      where: { ...ISSUED, soId: { in: soIds } },
+      select: { soId: true, status: true, items: { select: { quantity: true } } },
     }),
     db.invoice.findMany({
       where: { soId: { in: soIds }, deletedAt: null, status: { not: "cancelled" } },
@@ -82,8 +106,16 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
     }),
   ]);
 
+  const current = orders.filter((o) => o.flow !== null);
+  const stock: Record<string, OrderStock> = {};
+  for (const companyId of new Set(current.map((o) => o.companyId))) {
+    Object.assign(stock, await loadOrderStock(db, companyId, current.filter((o) => o.companyId === companyId).map((o) => o.id)));
+  }
+  const sum = (lines: LineStock[], pick: (l: LineStock) => number) => lines.reduce((s, l) => s + pick(l), 0);
+
   const out: Record<string, SoProgress> = {};
   for (const o of orders) {
+    const lines = stock[o.id]?.lines;
     const myDeliveries = deliveries.filter((d) => d.soId === o.id);
     const poStatuses = pos
       .filter((p) => p.soId === o.id || p.sources.some((s) => s.soId === o.id))
@@ -98,6 +130,8 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
       poStatuses,
       uncoveredItems: coverage[o.id]?.outstandingItems ?? 0,
       deliveryDebt: !!o.deliveryDebtAt,
+      signed: myDeliveries.every((d) => d.status === "accepted"),
+      goods: o.flow !== null && lines ? { ready: sum(lines, (l) => l.ready), coming: sum(lines, (l) => l.coming), short: sum(lines, (l) => l.short), shortItems: lines.filter((l) => l.short > 0).length } : undefined,
     });
   }
   return out;

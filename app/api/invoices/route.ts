@@ -4,14 +4,16 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcSalesOrderStatus } from "@/lib/workflow";
 import { formatMdaInvoiceNumber, nextInvoiceSequence } from "@/lib/document-number";
-import { guard } from "@/lib/rbac";
+import { getAccess, guard } from "@/lib/rbac";
+import { can } from "@/lib/rbac-shared";
+import { FLOW } from "@/lib/flow";
+import { assertOpen, invoicingLock, lockedResponse } from "@/lib/flow-gate";
 import { dueDateFor } from "@/lib/payment-terms";
 import { renderInvoiceKwitansi } from "@/lib/invoice-kwitansi";
-import { findUnregisteredParts, unregisteredMessage } from "@/lib/part-registry";
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["finance"], "view"); if (denied) return denied; }
+    { const denied = await guard(["sales", "finance"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -48,7 +50,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    { const denied = await guard(["finance"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["sales", "finance"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -66,15 +68,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
 
-    // Items copied from an existing sales order were already checked when it was created.
     if (!soId) {
-      const missing = await findUnregisteredParts(prisma, companyId, items || []);
-      if (missing.length) {
-        return NextResponse.json({ error: unregisteredMessage(missing), code: "PART_NOT_REGISTERED", missing }, { status: 400 });
-      }
+      return NextResponse.json({ error: "Choose the Sales Order this invoice is for." }, { status: 400 });
     }
-
-    if (soId) {
+    {
       const dup = await prisma.invoice.findFirst({
         where: { soId, deletedAt: null, status: { not: "cancelled" } },
         select: { invoiceNumber: true },
@@ -83,6 +80,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `This Sales Order already has invoice ${dup.invoiceNumber}. Cancel or delete it first if you want to create it again.` }, { status: 400 });
       }
     }
+
+    assertOpen(await invoicingLock(prisma, soId));
 
     const termsDue = dueDateFor(String(invoiceDate || "").slice(0, 10), paymentTerms);
 
@@ -106,7 +105,9 @@ export async function POST(req: NextRequest) {
     const ppn = ppnPercent ?? 11;
     const taxAmount = (subtotal * ppn) / 100;
     const grandTotal = subtotal + taxAmount;
-    const pph = Math.min(Math.max(Number(pphAmount) || 0, 0), grandTotal);
+    // Tax withheld counts as money settled, which only Finance records.
+    const access = await getAccess();
+    const pph = access && can(access.perms, ["finance"], "edit") ? Math.min(Math.max(Number(pphAmount) || 0, 0), grandTotal) : 0;
 
     const invoice = await prisma.invoice.create({
       data: {
@@ -128,6 +129,7 @@ export async function POST(req: NextRequest) {
         pphProofDate: pphProofDate ? new Date(pphProofDate) : null,
         notes,
         status: "draft",
+        flow: FLOW,
         items: { create: lineItems },
       },
       include: { customer: true, items: true },
@@ -158,6 +160,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(invoice, { status: 201 });
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("POST /api/invoices error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

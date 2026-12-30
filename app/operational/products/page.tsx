@@ -37,7 +37,7 @@ export default function ProductsPage() {
         { key: "satuan", label: "Unit", of: (p) => p.unit.name },
       ]}
       board={false}
-      create={{ label: "New product", href: "/operational/products/new", area: ["operational", "purchasing"] }}
+      create={{ label: "New product", href: "/operational/products/new", area: ["operational", "purchasing", "warehouse"] }}
       remove={REMOVAL.Product}
       empty="Register parts and services here so their codes and names match across quotations, POs, and stock."
     />

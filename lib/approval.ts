@@ -10,14 +10,10 @@ export const APPROVAL_THRESHOLDS: Record<string, number> = {
 };
 
 // Sequential approval tiers per document type, expressed as the Role name
-// (see prisma.Role) that must decide each stage. PurchaseOrder gets a real
-// two-tier chain — Purchasing reviews first, then Owner (this ERP's closest
-// equivalent to "Direktur") signs off — matching the Procurement/Direktur
-// split in the locked PO design without inventing roles that don't exist
-// in this system's RBAC. Every other approval-gated type stays single-tier
-// (Owner) exactly as before.
+// (see prisma.Role) that must decide each stage. The company's process has one
+// approval on a PO, by management, so Purchasing no longer reviews its own work.
 export const APPROVAL_TIERS: Record<string, string[]> = {
-  PurchaseOrder: ["Purchasing", "Owner"],
+  PurchaseOrder: ["Owner"],
   Quotation: ["Owner"],
 };
 
@@ -27,7 +23,7 @@ const ADMIN_OVERRIDE_ROLE = "Admin";
 
 export class ApprovalRequiredError extends Error {
   constructor(public threshold: number) {
-    super(`This document is worth more than Rp ${threshold.toLocaleString("id-ID")} and must be approved before it can be sent.`);
+    super(`This document is worth Rp ${threshold.toLocaleString("id-ID")} or more and must be approved before it can be sent.`);
   }
 }
 

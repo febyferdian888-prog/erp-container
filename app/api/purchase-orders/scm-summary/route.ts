@@ -3,7 +3,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { percentOf } from "@/lib/format";
-import { guard } from "@/lib/rbac";
+import { getAccess, guard } from "@/lib/rbac";
+import { can } from "@/lib/rbac-shared";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -11,7 +12,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 // the lines on the vendor's invoice), and PO lines not yet received (SCM ticks what arrived).
 export async function GET() {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -47,7 +48,9 @@ export async function GET() {
       orderBy: { createdAt: "asc" },
     });
 
-    const invoicing = pos
+    // Purchase prices are not for everyone who may see what is arriving.
+    const access = await getAccess();
+    const invoicing = (access && can(access.perms, ["purchasing"], "view") ? pos : [])
       .map((po) => {
         // A vendor bill recorded before per-line tracking (no PO line linked) covers the whole PO.
         const legacyBilled = po.bills.some((b) => b.billKind !== "down_payment" && b.status !== "draft" && !b.items.some((i) => i.poItemId));

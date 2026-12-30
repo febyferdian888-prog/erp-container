@@ -8,6 +8,7 @@ import { useCanEdit } from "@/components/permissions";
 import { OrderPicker, SupplierPicker } from "@/components/pickers";
 import { Approval, Field, Lines, Loaded, PurchaseSteps, RecordPage, Section, Totals, Value, type LineColumn } from "@/components/record";
 import { amountColumn, lineTrouble, nameColumn, newPriced, priceColumn, pricedOf, quantityColumn, renames, sumOf, times, unitColumn, type PricedGoods } from "@/components/record/goods";
+import { FlowNotes, useFlow } from "@/components/record/flow";
 import { bookOf, PartField, type Part } from "@/components/record/part-field";
 import { TermsField } from "@/components/record/terms-field";
 import { Button } from "@/components/ui/button";
@@ -75,6 +76,7 @@ interface PurchaseRequest {
   requestNumber: string;
   requestedBy: string | null;
   status: string;
+  salesOrder: { id: string; soNumber: string } | null;
   items: { productId: string | null; partNumber: string | null; description: string; quantity: string; unit: string | null; estimatedPrice: string }[];
 }
 
@@ -157,7 +159,7 @@ export function PurchaseOrderForm({ id }: { id?: string }) {
   const stage = useRecords<PoStage>(id ? `/api/purchase-orders/${id}/advance` : null);
   const needs = useRecords<Need[]>(orders ? `/api/sales-orders/needs?ids=${orders}` : null);
   const source = useRecords<Order>(copy ? `/api/purchase-orders/${copy}` : null);
-  const requests = useChoices<PurchaseRequest>(id ? null : "/api/purchase-requests");
+  const requests = useChoices<PurchaseRequest>(!id || record.data?.status === "draft" ? "/api/purchase-requests" : null);
   const products = useChoices<Part>(id ? null : "/api/products");
   const only = (query.get("itemIds") ?? "").split(",").filter(Boolean);
 
@@ -169,12 +171,12 @@ export function PurchaseOrderForm({ id }: { id?: string }) {
           stage={stage.data}
           needs={needs.data}
           products={products.data}
-          requests={requests.data?.filter((r) => r.status === "approved")}
+          requests={requests.data?.filter((r) => r.status === "approved" || r.id === record.data?.purchaseRequest?.id)}
           start={{
             supplierId: query.get("supplierId") ?? "",
             ...(needs.data && fromNeeds(needs.data, only, products.data && bookOf(products.data).parts)),
             ...(source.data && { supplierId: source.data.supplierId, paymentTerms: source.data.paymentTerms ?? "", ppnPercent: Number(source.data.ppnPercent), dpPercent: Number(source.data.dpPercent), lines: source.data.items.map((i): Line => ({ ...lineOf(i), id: undefined, soItemId: "", receivedQty: 0 })) }),
-            ...(requests.data?.filter((r) => r.id === prId).map(fromRequest)[0]),
+            ...(prId && (needs.data ? { prId } : requests.data?.filter((r) => r.id === prId).map(fromRequest)[0])),
           }}
         />
       )}
@@ -208,6 +210,8 @@ interface SheetProps {
 
 function Sheet({ record, stage, needs: given, products, requests = [], start }: SheetProps) {
   const mayPay = useCanEdit(["finance"]);
+  const mayReceive = useCanEdit(["warehouse"]);
+  const flow = useFlow("PurchaseOrder", record?.id);
   const [needs, setNeeds] = useState(given ?? []);
   const form = useRecordForm<Draft, Order>({
     api: "/api/purchase-orders",
@@ -216,7 +220,7 @@ function Sheet({ record, stage, needs: given, products, requests = [], start }: 
     record,
     make: (p) => ({
       supplierId: p?.supplierId ?? "",
-      prId: "",
+      prId: p?.purchaseRequest?.id ?? "",
       soIds: [],
       poDate: isoDate(p?.poDate ?? new Date()),
       deliveryDate: p?.deliveryDate ? isoDate(p.deliveryDate) : "",
@@ -231,7 +235,8 @@ function Sheet({ record, stage, needs: given, products, requests = [], start }: 
     }),
     body: ({ lines, prId, soIds, ...d }) => ({
       ...d,
-      ...(record ? {} : { prId: prId || null, soId: soIds[0] ?? null, soIds }),
+      prId: prId || null,
+      ...(record ? {} : { soId: soIds[0] ?? null, soIds }),
       deliveryDate: d.deliveryDate || null,
       items: lines.map((l) => ({ ...l, productId: l.productId || null, soItemId: l.soItemId || null, brand: l.brand || null })),
     }),
@@ -271,6 +276,14 @@ function Sheet({ record, stage, needs: given, products, requests = [], start }: 
     } catch (reason) {
       setError((reason as Error).message);
     }
+  };
+
+  const chooseRequest = (prId: string) => {
+    set({ prId });
+    const r = requests.find((x) => x.id === prId);
+    if (!r || record) return;
+    if (r.salesOrder) void chooseOrder(r.salesOrder.id);
+    else set(fromRequest(r));
   };
 
   const advance = (action: string, done: string) => step(`/api/purchase-orders/${record?.id}/advance`, { action }, done);
@@ -313,18 +326,23 @@ function Sheet({ record, stage, needs: given, products, requests = [], start }: 
       stages={record && stage && <PurchaseSteps status={status} stage={stage} />}
       notices={record ? (
         <>
+          {status === "draft" && <FlowNotes state={flow} />}
           <Approval type="PurchaseOrder" id={record.id} passed={status !== "draft"} />
           {next && <p className="note" data-tone={stage?.tone === "amber" ? "warning" : "info"}><span><strong>Next:</strong> {next}.</span></p>}
         </>
       ) : <Coverage needs={needs} />}
+      follow={record && stage && (
+        <>
+          {["awaiting_goods", "partial_received"].includes(at) && mayReceive && <Button asChild><Link href={stage.receiptId ? `/supply-chain/goods-receipts/${stage.receiptId}` : `/supply-chain/goods-receipts/new?poId=${record.id}`}>Receive goods</Link></Button>}
+          {["dp_pending", "awaiting_payment"].includes(at) && mayPay && stage.payableId && <Button asChild><Link href={`/supply-chain/vendor-payments/new?billId=${stage.payableId}`}>Record payment</Link></Button>}
+        </>
+      )}
       actions={record && stage && (
         <>
           {stage.action === "send" && <Button type="button" disabled={!!busy} onClick={() => advance("send", "PO marked as sent to the vendor")}>Sent to vendor</Button>}
           {stage.action === "confirm" && <Button type="button" disabled={!!busy} onClick={() => advance("confirm", "Vendor confirmation recorded")}>Vendor confirmed</Button>}
           {stage.action === "dp_bill" && <Button type="button" disabled={!!busy} onClick={() => advance("dp_bill", "DP bill prepared")}>Prepare DP bill</Button>}
-          {["awaiting_goods", "partial_received"].includes(at) && <Button asChild><Link href={stage.receiptId ? `/supply-chain/goods-receipts/${stage.receiptId}` : `/supply-chain/goods-receipts/new?poId=${record.id}`}>Check arrived goods</Link></Button>}
           {["needs_bill", "dp_awaiting_vendor_bill"].includes(at) && <Button asChild><a href="#tagihan">Record vendor bill</a></Button>}
-          {["dp_pending", "awaiting_payment"].includes(at) && mayPay && stage.payableId && <Button asChild><Link href={`/supply-chain/vendor-payments/new?billId=${stage.payableId}`}>Record payment</Link></Button>}
         </>
       )}
       pdf={record && `/api/purchase-orders/${record.id}/pdf`}
@@ -346,17 +364,17 @@ function Sheet({ record, stage, needs: given, products, requests = [], start }: 
         <Field label="Vendor" required><SupplierPicker {...pick("supplierId")} known={record?.supplier.name} /></Field>
         <Field label="PO date" required><Input {...bind("poDate")} type="date" /></Field>
         {record && linked.length > 0 && <Value label="For Sales Order">{linked.map((s, i) => <span key={s.id}>{i > 0 && ", "}<Link className="link" href={`/supply-chain/sales-orders/${s.id}`}>{s.soNumber}</Link></span>)}</Value>}
-        {record?.purchaseRequest && <Value label="From request"><Link className="link" href={`/supply-chain/purchase-requests/${record.purchaseRequest.id}`}>{record.purchaseRequest.requestNumber}</Link></Value>}
+        {record?.purchaseRequest && status !== "draft" && <Value label="From request"><Link className="link" href={`/supply-chain/purchase-requests/${record.purchaseRequest.id}`}>{record.purchaseRequest.requestNumber}</Link></Value>}
         {!record && (needs.length > 1
           ? <Value label="For Sales Order" hint="The same items from several orders have been added up.">{needs.map((n) => n.soNumber).join(", ")}</Value>
-          : <Field label="For Sales Order" hint="Items still to buy are copied automatically."><OrderPicker value={draft.soIds[0] ?? ""} onChange={(soId) => void chooseOrder(soId)} only={(o) => o.status !== "cancelled"} placeholder="Not tied to a sale" /></Field>)}
+          : <Field label="For Sales Order" hint="Items Warehouse asked for are copied automatically."><OrderPicker value={draft.soIds[0] ?? ""} onChange={(soId) => void chooseOrder(soId)} only={(o) => o.status !== "cancelled"} placeholder="Not tied to a sale" /></Field>)}
         <Field label="Requested arrival"><Input {...bind("deliveryDate")} type="date" /></Field>
-        {!record && requests.length > 0 && (
-          <Field label="From request" hint="Approved purchase requests.">
+        {(!record || (status === "draft" && linked.length === 0)) && requests.length > 0 && (
+          <Field label="Purchase Request" hint="Requests from Warehouse that are not fully ordered yet.">
             <Picker
               value={draft.prId}
-              onChange={(prId) => { const r = requests.find((x) => x.id === prId); set(r ? fromRequest(r) : { prId: "" }); }}
-              choices={requests.map((r) => ({ value: r.id, label: r.requestNumber, note: [r.requestedBy, `${counted(r.items.length, "item")}`].filter(Boolean).join(", ") }))}
+              onChange={chooseRequest}
+              choices={requests.map((r) => ({ value: r.id, label: r.requestNumber, note: [r.salesOrder?.soNumber ?? r.requestedBy, `${counted(r.items.length, "item")}`].filter(Boolean).join(", ") }))}
               placeholder="Choose a request, or leave empty"
             />
           </Field>

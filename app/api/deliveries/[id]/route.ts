@@ -4,6 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { applyDeliveryStock, reverseDeliveryStock, recalcSalesOrderStatus, StockShortError } from "@/lib/workflow";
 import { guard } from "@/lib/rbac";
+import { billed, deliveryLines, DeliveryLineError } from "@/lib/delivery-lines";
+import type { Delivery } from "@prisma/client";
 import { itemsMissing } from "@/lib/items-sent";
 
 export async function GET(
@@ -11,13 +13,14 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["sales"], "view"); if (denied) return denied; }
+    { const denied = await guard(["sales", "warehouse"], "view"); if (denied) return denied; }
     const { id } = await params;
     const delivery = await prisma.delivery.findUnique({
       where: { id },
       include: {
         customer: true,
         salesOrder: { select: { id: true, soNumber: true, poNumber: true } },
+        warehouse: { select: { name: true } },
         items: { orderBy: { lineNumber: "asc" } },
       },
     });
@@ -33,12 +36,41 @@ export async function GET(
   }
 }
 
+/**
+ * Details of a delivery order under the current process. Its stage moves through the
+ * /move route; once the goods have left, what was shipped and from where is fixed.
+ */
+async function saveCurrent(delivery: Delivery, body: Record<string, any>) {
+  const open = delivery.status === "draft";
+  const soId: string | null = open ? body.soId || delivery.soId : delivery.soId;
+  const lines = open && soId ? await deliveryLines(prisma, { id: delivery.id, companyId: delivery.companyId, soId }, body.items) : null;
+  const updated = await prisma.$transaction(async (tx) => {
+    if (lines) await tx.deliveryItem.deleteMany({ where: { deliveryId: delivery.id } });
+    return tx.delivery.update({
+      where: { id: delivery.id },
+      data: {
+        ...(open ? { warehouseId: body.warehouseId || null, soId } : {}),
+        deliveryDate: body.deliveryDate ? new Date(body.deliveryDate) : undefined,
+        vehicleNumber: body.vehicleNumber,
+        driverName: body.driverName,
+        shippingAddress: body.shippingAddress,
+        shipmentByName: body.shipmentByName,
+        acknowledgedByName: body.acknowledgedByName,
+        notes: body.notes,
+        ...(lines ? { items: { create: lines } } : {}),
+      },
+      include: { customer: true, items: true },
+    });
+  }, { timeout: 30000, maxWait: 10000 });
+  return NextResponse.json(updated);
+}
+
 export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["sales"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
@@ -59,6 +91,7 @@ export async function PUT(
 
     const body = await req.json();
     { const refused = itemsMissing(body); if (refused) return refused; }
+    if (delivery.flow !== null) return await saveCurrent(delivery, body);
     const { items, deliveryDate, invoiceId, warehouseId, ...rest } = body;
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -96,7 +129,7 @@ export async function PUT(
 
     return NextResponse.json(updated);
   } catch (error) {
-    if (error instanceof StockShortError) {
+    if (error instanceof StockShortError || error instanceof DeliveryLineError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("PUT /api/deliveries/[id] error:", error);
@@ -109,7 +142,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["sales"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const { id } = await params;
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
@@ -126,6 +159,10 @@ export async function DELETE(
     });
     if (!membership) {
       return NextResponse.json({ error: "No access" }, { status: 403 });
+    }
+
+    if (delivery.flow !== null && delivery.status !== "cancelled" && (await billed(delivery.soId))) {
+      return NextResponse.json({ error: "This order has already been invoiced, so its delivery order can no longer be deleted." }, { status: 400 });
     }
 
     await prisma.$transaction(async (tx) => {

@@ -10,7 +10,7 @@ import { loadSoCoverage } from "@/lib/so-procurement";
 // Quantities only, never selling prices.
 export async function GET() {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -24,14 +24,17 @@ export async function GET() {
       where: {
         companyId: { in: user.memberships.map((m) => m.companyId) },
         deletedAt: null,
-        status: { in: ["draft", "confirmed"] },
-        procurementSkippedAt: null,
+        OR: [
+          { flow: null, status: { in: ["draft", "confirmed"] }, procurementSkippedAt: null },
+          { flow: { not: null }, status: { not: "cancelled" }, purchaseRequests: { some: { deletedAt: null, status: "approved" } } },
+        ],
       },
       select: {
         id: true,
         soNumber: true,
         poNumber: true,
         deliveryDate: true,
+        flow: true,
         notes: true,
         customer: { select: { name: true } },
         items: { select: { id: true, notes: true } },
@@ -55,6 +58,7 @@ export async function GET() {
           description: i.description,
           quantity: i.outstandingQty,
           unit: i.unit,
+          requested: o.flow !== null,
           itemNotes: o.items.find((x) => x.id === i.id)?.notes ?? null,
         }))
     );

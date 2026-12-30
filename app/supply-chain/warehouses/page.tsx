@@ -34,7 +34,7 @@ export default function WarehousesPage() {
       searchHint="Search name, code, or address"
       status={activeStatus()}
       board={false}
-      create={{ label: "New warehouse", href: "/supply-chain/warehouses/new", area: ["purchasing"] }}
+      create={{ label: "New warehouse", href: "/supply-chain/warehouses/new", area: ["warehouse"] }}
       remove={REMOVAL.Warehouse}
       empty="Add the warehouses or workshops where goods are kept, so stock has a location."
     />

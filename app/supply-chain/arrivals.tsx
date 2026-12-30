@@ -22,7 +22,7 @@ export function Arrivals({ of, mayEdit }: { of: Source<Arrival>; mayEdit: boolea
   return (
     <WorkList
       title="Goods not yet arrived"
-      note={mayEdit ? "Tick the goods that have arrived and adjust the quantities. Stock goes up right away. Record damaged goods on their goods receipt." : undefined}
+      note={mayEdit ? "Tick the goods that have arrived and adjust the quantities. Stock goes up right away. If something is damaged or wrong, open its draft receipt and enter the rejected quantity." : undefined}
       of={of}
       keyOf={(o) => o.poId}
       search={(o) => [o.poNumber, o.supplierName, o.draftGr?.receiptNumber, ...o.lines.map((l) => l.description)]}

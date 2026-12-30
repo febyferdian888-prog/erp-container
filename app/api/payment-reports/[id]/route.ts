@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
+import { paymentLock } from "@/lib/flow-gate";
 import { guard } from "@/lib/rbac";
 import { computeInvoiceMoney } from "@/lib/invoice-money";
 import { recalcInvoiceStatus } from "@/lib/workflow";
@@ -42,6 +43,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         });
         return { report: updated };
       }
+
+      const closed = await paymentLock(tx, report.invoice);
+      if (closed) return { error: closed.message, code: 409 };
 
       const money = computeInvoiceMoney(report.invoice);
       if (Number(report.amount) > money.balanceDue + 0.5) {

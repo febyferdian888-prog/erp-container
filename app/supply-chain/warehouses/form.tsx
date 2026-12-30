@@ -42,7 +42,7 @@ function Sheet({ record }: { record?: Warehouse }) {
       kind="Storage location"
       listLabel="Warehouses"
       api="/api/warehouses"
-      area={["purchasing"]}
+      area={["warehouse"]}
       type="Warehouse"
       remove={record && { rule: REMOVAL.Warehouse, row: record }}
     >

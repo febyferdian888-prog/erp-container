@@ -4,6 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { ApprovalRequiredError, assertReleaseAllowed } from "@/lib/approval";
 import { guard } from "@/lib/rbac";
+import { assertOpen, lockedResponse, purchaseLock } from "@/lib/flow-gate";
+import { settleRequest } from "@/lib/purchase-link";
 import { findUnlinkedProductLines, unlinkedProductMessage, withPartNumbers } from "@/lib/part-registry";
 import { ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 
@@ -14,7 +16,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -60,6 +62,7 @@ export async function PUT(
     const {
       supplierId,
       projectId,
+      prId,
       soId,
       poDate,
       deliveryDate,
@@ -90,6 +93,12 @@ export async function PUT(
     const total = items
       ? items.reduce((sum: number, i: any) => sum + Number(i.quantity) * Number(i.unitPrice), 0)
       : existing.items.reduce((sum, i) => sum + Number(i.subtotal), 0);
+    if (prId && !(await prisma.purchaseRequest.count({ where: { id: prId, companyId: existing.companyId, deletedAt: null } }))) {
+      return NextResponse.json({ error: "The chosen Purchase Request was deleted. Choose another one." }, { status: 400 });
+    }
+    if (status && status !== existing.status && existing.status === "draft" && status !== "cancelled") {
+      assertOpen(await purchaseLock(prisma, { ...existing, prId: prId || existing.prId }));
+    }
     try {
       await assertReleaseAllowed(prisma, "PurchaseOrder", id, total, existing.status, status);
     } catch (e) {
@@ -113,6 +122,7 @@ export async function PUT(
         data: {
           supplierId,
           projectId: projectId === undefined ? undefined : projectId || null,
+          ...(prId ? { prId } : {}),
           soId: soId || existing.soId || existing.sources[0]?.soId || null,
           poDate: poDate ? new Date(poDate) : undefined,
           deliveryDate: deliveryDate === undefined ? undefined : deliveryDate ? new Date(deliveryDate) : null,
@@ -155,11 +165,14 @@ export async function PUT(
         await ensureAutoGoodsReceipt(tx, id, session.user!.email!);
       }
 
+      await settleRequest(tx, updated.prId);
       return updated;
     });
 
     return NextResponse.json(purchaseOrder);
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("PUT /api/purchase-orders/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -177,10 +190,11 @@ export async function DELETE(
     }
 
     const { id } = await params;
-    await prisma.purchaseOrder.update({
+    const gone = await prisma.purchaseOrder.update({
       where: { id },
       data: { deletedAt: new Date() },
     });
+    await settleRequest(prisma, gone.prId);
 
     return NextResponse.json({ success: true });
   } catch (error) {

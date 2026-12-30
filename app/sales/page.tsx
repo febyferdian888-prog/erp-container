@@ -14,8 +14,11 @@ import { change, useRecords } from "@/lib/records";
 
 interface Good { description: string; quantity: number; unit: string | null }
 interface Quote { id: string; number: string; status: string; customerName: string; quotationDate: string; expiryDate: string; expired: boolean; ageDays: number; salesPic: string | null; nextFollowUpAt: string | null; followUpOverdue: boolean; value: number; items: Good[] }
-interface Shipment { id: string; soNumber: string; customerPoNumber: string; customerName: string; deliveryDate: string | null; late: boolean; stage: string; hasDelivery: boolean; debtAt: string | null; debtNote: string | null; lines: { description: string; partNumber: string | null; unit: string | null; ordered: number; delivered: number; remaining: number }[] }
-interface Billable { id: string; soNumber: string; customerPoNumber: string; customerName: string; value: number; deliveredShare: number; stage: string; poDate: string; items: Good[] }
+interface Shipment {
+  current: boolean;
+  ready: boolean; id: string; soNumber: string; customerPoNumber: string; customerName: string; deliveryDate: string | null; late: boolean; stage: string; hasDelivery: boolean; debtAt: string | null; debtNote: string | null; lines: { description: string; partNumber: string | null; unit: string | null; ordered: number; delivered: number; remaining: number }[] }
+interface Billable {
+  signed: boolean; id: string; soNumber: string; customerPoNumber: string; customerName: string; value: number; deliveredShare: number; stage: string; poDate: string; items: Good[] }
 
 interface Work {
   quotations: Quote[]; quotationValue: number;
@@ -30,7 +33,7 @@ export default function SalesDesk() {
   const { data, error, reload } = useRecords<Work>("/api/sales/outstanding");
   const [tab, setTab] = useWorkTab(TABS, [data?.quotations.length, data?.delivery.length, data?.debt.length, data?.invoicing.length]);
   const mayEdit = useCanEdit(["sales"]);
-  const mayInvoice = useCanEdit(["finance"]);
+  const mayInvoice = useCanEdit(["sales", "finance"]);
 
   const stale = data?.quotations.filter((q) => q.followUpOverdue).length ?? 0;
   const late = data?.delivery.filter((d) => d.late).length ?? 0;
@@ -99,7 +102,7 @@ export default function SalesDesk() {
         {tab === "invoice" && (
           <WorkList
             title="Orders without an invoice"
-            note={mayInvoice ? "Sorted by most delivered. Values before PPN." : "Sorted by most delivered. Values before PPN. Finance creates the invoices."}
+            note={mayInvoice ? "Sorted by most delivered. Values before PPN." : "Sorted by most delivered. Values before PPN. Sales or Finance creates the invoices."}
             of={source(data?.invoicing)}
             keyOf={(o) => o.id}
             search={(o) => [o.soNumber, o.customerPoNumber, o.customerName, ...o.items.map((i) => i.description)]}
@@ -114,7 +117,7 @@ export default function SalesDesk() {
                   <GoodsList items={o.items} />
                 </div>
                 <Fact value={rupiah(o.value)} note={o.deliveredShare > 0 ? `${o.deliveredShare}% delivered` : "Nothing delivered yet"} />
-                {mayInvoice && <div className="task-side"><Button asChild size="sm" variant="soft"><Link href={`/finance/invoices/new?soId=${o.id}`}>Create invoice</Link></Button></div>}
+                {mayInvoice && o.signed && <div className="task-side"><Button asChild size="sm" variant="soft"><Link href={`/finance/invoices/new?soId=${o.id}`}>Create invoice</Link></Button></div>}
               </>
             )}
           </WorkList>
@@ -167,6 +170,7 @@ function QuoteRow({ quote: q, mayEdit }: { quote: Quote; mayEdit: boolean }) {
 }
 
 function ShipmentRow({ order: d, mayEdit }: { order: Shipment; mayEdit: boolean }) {
+  const mayShip = useCanEdit(["warehouse"]);
   const owe = async () => {
     const note = await askText({
       title: `Mark ${d.soNumber} as a back order?`,
@@ -196,7 +200,7 @@ function ShipmentRow({ order: d, mayEdit }: { order: Shipment; mayEdit: boolean 
           {d.debtAt
             ? <ActButton variant="outline" act={clear}>Remove mark</ActButton>
             : d.hasDelivery && <ActButton variant="outline" act={owe}>Back order</ActButton>}
-          <Button asChild size="sm" variant="soft"><Link href={`/sales/delivery/new?soId=${d.id}`}>Create Delivery order</Link></Button>
+          {mayShip && (!d.current || d.ready) && <Button asChild size="sm" variant="soft"><Link href={`/sales/delivery/new?soId=${d.id}`}>Create delivery order</Link></Button>}
         </div>
       )}
     </>

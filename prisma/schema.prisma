@@ -132,6 +132,7 @@ model Company {
   chartOfAccounts   ChartOfAccount[]
   priceInquiries    PriceInquiry[]
   employees         Employee[]
+  stageExceptions   StageException[]
 
   @@map("companies")
 }
@@ -442,6 +443,7 @@ model RFQ {
   items         RFQItem[]
   quotations    Quotation[]
   supplierRFQs  SupplierRFQ[]
+  priceInquiries PriceInquiry[]
 
   @@unique([companyId, number])
   @@index([companyId])
@@ -454,6 +456,7 @@ model RFQItem {
   rfqId         String
   lineNumber    Int
   description   String
+  partNumber  String?
   quantity      Decimal  @db.Decimal(19, 4)
   unit          String?
   notes         String?
@@ -563,6 +566,7 @@ model SalesOrder {
   deliveryDebtAt DateTime? // sales acknowledged that part of the order is owed to the customer (e.g. stock short by a few pieces) while the rest is delivered and invoiced
   deliveryDebtNote String?
   procurementSkippedAt DateTime? // purchasing marked this order as fulfilled without buying (e.g. from stock)
+  flow Int? // set on orders raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
   deliveryDate  DateTime?
   notes         String?
   createdBy     String?
@@ -584,6 +588,7 @@ model SalesOrder {
   bills         Bill[]
   billItems     BillItem[]
   priceInquiries PriceInquiry[]
+  purchaseRequests PurchaseRequest[]
 
   @@unique([companyId, soNumber])
   @@index([companyId])
@@ -844,6 +849,7 @@ model PurchaseRequest {
   id            String   @id @default(cuid())
   companyId     String
   projectId     String?
+  soId          String? // customer order whose shortage this request covers
   requestNumber String   // PR-2024-001 per company
   requestDate   DateTime
   requiredDate  DateTime?
@@ -858,14 +864,17 @@ model PurchaseRequest {
 
   company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   project       Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  salesOrder    SalesOrder? @relation(fields: [soId], references: [id], onDelete: SetNull)
 
   // Relations
   items         PurchaseRequestItem[]
   purchaseOrders PurchaseOrder[]
+  priceInquiries PriceInquiry[]
 
   @@unique([companyId, requestNumber])
   @@index([companyId])
   @@index([projectId])
+  @@index([soId])
   @@map("purchase_requests")
 }
 
@@ -873,6 +882,8 @@ model PurchaseRequestItem {
   id             String   @id @default(cuid())
   prId           String
   productId      String?
+  partNumber     String?
+  soItemId       String? // the sales-order line that is short
   lineNumber     Int
   description    String
   quantity       Decimal  @db.Decimal(19, 4)
@@ -886,6 +897,7 @@ model PurchaseRequestItem {
 
   @@unique([prId, lineNumber])
   @@index([prId])
+  @@index([soItemId])
   @@map("purchase_request_items")
 }
 
@@ -908,6 +920,7 @@ model PurchaseOrder {
   dpPercent     Decimal  @default(0) @db.Decimal(5, 2) // down payment (uang muka) the vendor requires before processing, % of the PO value; 0 = none
   notes         String?
   status        String   @default("draft") // draft, sent, confirmed, partial_received, received, invoiced, cancelled
+  flow Int? // set on orders raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
   createdBy     String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -1005,6 +1018,7 @@ model GoodsReceiptItem {
   quantity      Decimal  @db.Decimal(19, 4)
   unit          String?
   condition     String   @default("good") // good, defect, partial
+  rejectedQty Decimal @default(0) @db.Decimal(19, 4) // part of quantity that does not match the PO: not stocked, still owed by the vendor
   notes         String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -1025,6 +1039,9 @@ model SupplierClaim {
   supplierId    String
   claimNumber   String
   status        String   @default("open") // open, resolved, rejected
+  returnedAt      DateTime? // goods sent back to the vendor
+  outcome         String? // replaced, credited
+  returnReference String? // return note or courier number
   reason        String?
   resolutionNotes String?
   createdBy     String?
@@ -1072,6 +1089,9 @@ model Invoice {
   taxInvoiceCheckedBy String? // finance who checked the faktur pajak against the invoice
   taxInvoiceCheckedAt DateTime?
   collectionsPic String? // email of the staff member assigned to collect this invoice (Tahap 2 AR workbench)
+  validatedByName      String? // who at the customer confirmed the invoice is correct
+  validatedAt          DateTime?
+  flow Int? // set on invoices raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
   createdBy     String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -1551,6 +1571,10 @@ model Delivery {
   shipmentByName  String? // "Bagian Pengiriman" signatory, distinct from the driver
   acknowledgedByName String? // "Mengetahui" signatory
   receivedByName  String? // filled in once the customer confirms receipt; blank until then
+  issuedBy        String? // warehouse staff who released the goods
+  issuedAt        DateTime?
+  receivedAt      DateTime? // date the customer signed the delivery order
+  flow Int? // set on deliveries raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
   status          String   @default("draft") // draft, in_transit, delivered, accepted, cancelled
   notes           String?
   createdBy       String?
@@ -1578,6 +1602,7 @@ model DeliveryItem {
   id            String   @id @default(cuid())
   deliveryId    String
   productId     String?
+  soItemId    String? // the sales-order line these goods fulfil
   lineNumber    Int
   partNumber    String?
   description   String
@@ -1591,6 +1616,7 @@ model DeliveryItem {
 
   @@unique([deliveryId, lineNumber])
   @@index([deliveryId])
+  @@index([soItemId])
   @@map("delivery_items")
 }
 
@@ -1606,6 +1632,8 @@ model PriceInquiry {
   inquiryDate   DateTime
   neededDate    DateTime?
   soId          String? // customer order these purchases are for
+  rfqId       String? // customer RFQ these prices are asked for
+  prId        String? // purchase request being sourced
   status        String   @default("draft") // draft, open, awarded, closed, cancelled
   notes         String?
   createdBy     String?
@@ -1615,12 +1643,16 @@ model PriceInquiry {
 
   company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   salesOrder    SalesOrder? @relation(fields: [soId], references: [id], onDelete: SetNull)
+  rfq         RFQ?        @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  purchaseRequest PurchaseRequest? @relation(fields: [prId], references: [id], onDelete: SetNull)
 
   items         PriceInquiryItem[]
   vendors       PriceInquiryVendor[]
 
   @@unique([companyId, number])
   @@index([companyId])
+  @@index([rfqId])
+  @@index([prId])
   @@map("price_inquiries")
 }
 
@@ -1643,6 +1675,7 @@ model PriceInquiryItem {
   lineNumber    Int
   partNumber    String?
   soItemId      String? // the sales-order line this request is for, carried onto the PO so coverage stays per line
+  rfqItemId   String? // the customer RFQ line this price answers
   description   String
   quantity      Decimal  @db.Decimal(19, 4)
   unit          String?
@@ -1658,6 +1691,7 @@ model PriceInquiryItem {
   @@unique([inquiryId, lineNumber])
   @@index([inquiryId])
   @@index([soItemId])
+  @@index([rfqItemId])
   @@map("price_inquiry_items")
 }
 
@@ -1719,4 +1753,22 @@ model PaymentReport {
   @@index([companyId, status])
   @@index([invoiceId])
   @@map("payment_reports")
+}
+
+// An Owner or Admin let one document pass a locked step of the business process.
+model StageException {
+  id            String   @id @default(cuid())
+  companyId     String
+  referenceType String // SalesOrder, PurchaseOrder, Delivery, Invoice
+  referenceId   String
+  rule          String // see RULES in lib/flow.ts
+  reason        String
+  createdBy     String
+  createdAt     DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([referenceType, referenceId, rule])
+  @@index([companyId])
+  @@map("stage_exceptions")
 }

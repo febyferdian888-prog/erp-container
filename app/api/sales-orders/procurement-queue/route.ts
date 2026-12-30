@@ -7,10 +7,11 @@ import { loadSoCoverage } from "@/lib/so-procurement";
 
 // Open sales orders that still have items nobody has bought yet: no PO at all, or a PO
 // that covers only some of the lines (one SO can be split across several vendors).
-// Orders marked "no purchase needed" never appear.
+// Orders marked "no purchase needed" never appear; orders under the current process appear
+// once Warehouse has requested what is missing.
 export async function GET() {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -24,8 +25,10 @@ export async function GET() {
       where: {
         companyId: { in: user.memberships.map((m) => m.companyId) },
         deletedAt: null,
-        status: { in: ["draft", "confirmed"] },
-        procurementSkippedAt: null,
+        OR: [
+          { flow: null, status: { in: ["draft", "confirmed"] }, procurementSkippedAt: null },
+          { flow: { not: null }, status: { not: "cancelled" }, purchaseRequests: { some: { deletedAt: null, status: "approved" } } },
+        ],
       },
       select: {
         id: true,

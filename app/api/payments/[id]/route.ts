@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcInvoiceStatus } from "@/lib/workflow";
 import { syncJournal } from "@/lib/accounting";
+import { assertOpen, lockedResponse, paymentLock } from "@/lib/flow-gate";
 import { guard } from "@/lib/rbac";
 import { referenceCompanyId, userHasCompanyAccess } from "@/lib/company-access";
 
@@ -75,6 +76,7 @@ export async function PUT(
     if (after && (await referenceCompanyId(prisma, "Invoice", after)) !== payment.companyId) {
       return NextResponse.json({ error: "This invoice does not belong to the same company" }, { status: 400 });
     }
+    if (after && after !== before) assertOpen(await paymentLock(prisma, await prisma.invoice.findUniqueOrThrow({ where: { id: after } })));
     const amount = rest.amount === undefined ? Number(payment.amount) : Number(rest.amount);
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -103,6 +105,8 @@ export async function PUT(
 
     return NextResponse.json(updated);
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("PUT /api/payments/[id] error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

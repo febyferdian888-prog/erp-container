@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { computeInvoiceMoney, nextDocumentStatus } from "./invoice-money";
+import { ISSUED } from "./stock-check";
 
 type Tx = Prisma.TransactionClient;
 
@@ -29,7 +30,7 @@ export async function recalcSalesOrderStatus(tx: Tx, soId: string | null | undef
 
   const delivered = await tx.deliveryItem.aggregate({
     _sum: { quantity: true },
-    where: { delivery: { soId, deletedAt: null, status: { not: "cancelled" } } },
+    where: { delivery: { ...ISSUED, soId } },
   });
   const deliveredQty = Number(delivered._sum.quantity || 0);
   const orderedQty = so.items.reduce((s, i) => s + Number(i.quantity), 0);
@@ -53,7 +54,9 @@ export async function applyDeliveryStock(
   tx: Tx,
   delivery: { id: string; deliveryNumber: string; companyId: string; warehouseId: string | null },
   items: { partNumber: string | null; quantity: unknown }[],
-  userEmail: string
+  userEmail: string,
+  /** An exception let the goods go without full stock on record: take what is there. */
+  waived = false
 ) {
   if (!delivery.warehouseId) return;
 
@@ -63,16 +66,18 @@ export async function applyDeliveryStock(
     const product = await tx.product.findFirst({
       where: { companyId: delivery.companyId, sku: { equals: sku, mode: "insensitive" } },
     });
-    if (!product) continue;
+    if (!product || product.itemType === "service") continue;
 
-    const qty = Number(item.quantity);
+    const wanted = Number(item.quantity);
     const stock = await tx.stock.findFirst({
       where: { warehouseId: delivery.warehouseId, productId: product.id, locationId: null },
     });
     const onHand = stock ? Number(stock.quantity) : 0;
-    if (onHand < qty) {
-      throw new StockShortError(product.sku, onHand, qty);
+    if (onHand < wanted && !waived) {
+      throw new StockShortError(product.sku, onHand, wanted);
     }
+    const qty = Math.min(wanted, Math.max(0, onHand));
+    if (qty <= 0) continue;
     await tx.stock.update({ where: { id: stock!.id }, data: { quantity: { decrement: qty } } });
     await tx.stockMovement.create({
       data: {

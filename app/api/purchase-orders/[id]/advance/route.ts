@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
 import { userHasCompanyAccess } from "@/lib/company-access";
 import { ApprovalRequiredError, assertReleaseAllowed } from "@/lib/approval";
+import { assertOpen, lockedResponse, purchaseLock } from "@/lib/flow-gate";
 import { ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 import { loadPoStages } from "@/lib/po-workflow";
 import { nextNumber } from "@/lib/document-number";
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if (action === "send") {
       if (po.status !== "draft") return NextResponse.json({ error: "This PO has already been sent" }, { status: 400 });
+      assertOpen(await purchaseLock(prisma, po));
       try {
         await assertReleaseAllowed(prisma, "PurchaseOrder", id, subtotal, po.status, "sent");
       } catch (e) {
@@ -110,6 +112,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
+    const locked = lockedResponse(error);
+    if (locked) return locked;
     console.error("POST /api/purchase-orders/[id]/advance error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

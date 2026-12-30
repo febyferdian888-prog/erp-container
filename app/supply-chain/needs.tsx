@@ -23,6 +23,8 @@ export interface Need {
   quantity: number;
   unit: string | null;
   itemNotes: string | null;
+  /** Asked for by Warehouse after the stock check. */
+  requested: boolean;
   inquiry: { id: string; number: string } | null;
 }
 
@@ -99,7 +101,7 @@ export function Needs({ of, bought, mayEdit }: { of: Source<Need>; bought: Bough
         keyOf={(o) => o.id}
         search={(o) => [o.soNumber, o.customerName, o.customerPoNumber, ...o.lines.flatMap((l) => [l.partNumber, l.description])]}
         hint="Search SO, customer, or item"
-        empty={{ title: "All orders have been purchased", text: "Items from new Sales Orders appear here until they are on a Purchase Order or marked as supplied from stock." }}
+        empty={{ title: "All orders have been purchased", text: "Items Warehouse requests for a Sales Order appear here until they are on a Purchase Order." }}
       >
         {(o) => {
           const pos = bought.find((b) => b.id === o.id)?.existingPos ?? [];
@@ -119,7 +121,7 @@ export function Needs({ of, bought, mayEdit }: { of: Source<Need>; bought: Bough
               <Fact value={o.deliveryDate ? tanggal(o.deliveryDate) : "No date"} note={o.deliveryDate ? `Deliver: ${dueText(o.deliveryDate).toLowerCase()}` : "No delivery date set"} tone={o.deliveryDate && daysPast(o.deliveryDate) > 0 ? "danger" : undefined} />
               {mayEdit && !some && (
                 <div className="task-side">
-                  <ActButton variant="outline" act={() => skip(o)}>No purchase needed</ActButton>
+                  {!o.lines[0].requested && <ActButton variant="outline" act={() => skip(o)}>No purchase needed</ActButton>}
                   <Button asChild size="sm" variant="soft"><Link href={newOrder(o.lines)}>Create PO</Link></Button>
                 </div>
               )}

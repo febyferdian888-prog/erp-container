@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { nextNumber } from "@/lib/document-number";
 import { thisYear } from "@/lib/due";
 import { guard } from "@/lib/rbac";
+import { rfqLines } from "@/lib/rfq-items";
 
 export async function GET(req: NextRequest) {
   try {
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { companyId, customerId, title, description, requestDate, targetDate, notes } = body;
+    const { companyId, customerId, title, description, requestDate, targetDate, notes, items } = body;
 
     if (!companyId || !customerId || !requestDate) {
       return NextResponse.json(
@@ -84,6 +85,7 @@ export async function POST(req: NextRequest) {
         notes,
         status: "draft",
         createdBy: session.user.email,
+        items: { create: rfqLines(items ?? []) },
       },
       include: { customer: true },
     });

@@ -20,6 +20,10 @@ interface Summary {
   goodsItems: number;
 }
 
+interface Claim { status: string }
+interface Asked { id: string; status: string }
+interface Requested { id: string; status: string; soId: string | null }
+
 const TABS = ["order", "action", "goods", "billing"] as const;
 
 export default function PurchasingDesk() {
@@ -27,7 +31,11 @@ export default function PurchasingDesk() {
   const bought = useRecords<Bought[]>("/api/sales-orders/procurement-queue");
   const open = useRecords<OpenOrder[]>("/api/purchase-orders/queue");
   const summary = useRecords<Summary>("/api/purchase-orders/scm-summary");
+  const claims = useRecords<Claim[]>("/api/supplier-claims");
+  const prices = useRecords<Asked[]>("/api/price-inquiries");
+  const requests = useRecords<Requested[]>("/api/purchase-requests");
   const mayEdit = useCanEdit(["purchasing"]);
+  const mayReceive = useCanEdit(["warehouse"]);
 
   const orders = needs.data && new Set(needs.data.map((l) => l.soId)).size;
   const mine = open.data?.filter((o) => o.owner === "scm").length;
@@ -40,11 +48,18 @@ export default function PurchasingDesk() {
       title="Procurement workspace"
       tools={mayEdit && (
         <>
-          <Button asChild variant="outline"><Link href="/supply-chain/purchase-requests/new">New Purchase Request</Link></Button>
+          <Button asChild variant="outline"><Link href="/supply-chain/price-inquiries/new">New price inquiry</Link></Button>
           <Button asChild><Link href="/supply-chain/purchase-orders/new">New Purchase Order</Link></Button>
         </>
       )}
     >
+      <Waiting
+        rows={[
+          { count: requests.data?.filter((r) => r.status === "approved" && !r.soId).length ?? 0, text: "without a Sales Order, waiting for a PO", noun: "Purchase Request", href: "/supply-chain/purchase-requests?f=approved" },
+          { count: prices.data?.filter((p) => p.status === "draft").length ?? 0, text: "waiting for you to ask vendors", noun: "price inquiry", nouns: "price inquiries", href: "/supply-chain/price-inquiries?f=draft" },
+          { count: claims.data?.filter((c) => c.status === "open" || c.status === "returned").length ?? 0, text: "not settled yet", noun: "vendor claim", href: "/supply-chain/claims" },
+        ]}
+      />
       <Tabs
         cards
         label="Procurement tasks"
@@ -59,9 +74,20 @@ export default function PurchasingDesk() {
       >
         {tab === "order" && <Needs of={needs} bought={bought.data ?? []} mayEdit={mayEdit} />}
         {tab === "action" && <NextSteps of={open} mayEdit={mayEdit} />}
-        {tab === "goods" && <Arrivals of={{ data: sum?.goods, error, reload }} mayEdit={mayEdit} />}
+        {tab === "goods" && <Arrivals of={{ data: sum?.goods, error, reload }} mayEdit={mayReceive} />}
         {tab === "billing" && <Billing of={{ data: sum?.invoicing, error, reload }} mayEdit={mayEdit} />}
       </Tabs>
     </WorkPage>
+  );
+}
+
+/** Work that has a page of its own, in one line each. */
+function Waiting({ rows }: { rows: { count: number; noun: string; nouns?: string; text: string; href: string }[] }) {
+  const open = rows.filter((r) => r.count > 0);
+  if (!open.length) return null;
+  return (
+    <div className="note mb-4" data-tone="info">
+      <div className="grid gap-1">{open.map((r) => <p key={r.href}><Link className="link" href={r.href}>{r.count} {r.count === 1 ? r.noun : r.nouns ?? `${r.noun}s`}</Link> {r.text}</p>)}</div>
+    </div>
   );
 }

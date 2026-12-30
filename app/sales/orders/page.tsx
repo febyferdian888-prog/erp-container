@@ -35,6 +35,7 @@ const progress: StatusSource<SalesOrder> = {
   of: (o) => o.progress?.key ?? "needs_purchasing",
   text: (o) => o.progress?.label,
   options: [
+    { key: "draft", label: "Draft", tone: "neutral" },
     { key: "needs_purchasing", label: "Needs purchasing", tone: "neutral" },
     { key: "partial_purchasing", label: "Partly purchased", tone: "warning" },
     { key: "waiting_vendor", label: "Awaiting vendor goods", tone: "info" },
@@ -43,6 +44,7 @@ const progress: StatusSource<SalesOrder> = {
     { key: "partial_delivery", label: "Partly shipped", tone: "warning" },
     { key: "delivery_debt", label: "Back orders", tone: "warning" },
     { key: "waiting_delivery", label: "Awaiting delivery", tone: "warning" },
+    { key: "waiting_signature", label: "Awaiting signature", tone: "warning" },
     { key: "waiting_invoice", label: "Awaiting invoice", tone: "info" },
     { key: "done", label: "Completed", tone: "success" },
     { key: "cancelled", label: "Cancelled", tone: "danger" },

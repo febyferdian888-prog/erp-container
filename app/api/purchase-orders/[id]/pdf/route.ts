@@ -39,9 +39,8 @@ export async function GET(
       return NextResponse.json({ error: "No access" }, { status: 403 });
     }
 
-    // Two real sign-off tiers (Purchasing reviews, then Owner approves — see
-    // lib/approval.ts APPROVAL_TIERS), pulled in request order so each name
-    // lands under the right signature block instead of a fabricated one.
+    // "Checked by" is the Purchasing staff who drew up the PO (older POs carry a
+    // separate Purchasing sign-off), "Approved by" the Owner's approval.
     const approvalRows = await prisma.approval.findMany({
       where: { referenceType: "PurchaseOrder", referenceId: id, status: "approved" },
       orderBy: { createdAt: "asc" },
@@ -52,6 +51,7 @@ export async function GET(
     const approvers = approverIds.length
       ? await prisma.user.findMany({ where: { id: { in: approverIds } }, select: { id: true, name: true } })
       : [];
+    const author = !reviewRow && po.createdBy ? await prisma.user.findUnique({ where: { email: po.createdBy }, select: { name: true } }) : null;
     const nameOf = (uid?: string | null) => approvers.find((u) => u.id === uid)?.name || null;
 
     const data: PoPdfData = {
@@ -81,7 +81,7 @@ export async function GET(
         city: po.supplier.city,
         pic: po.supplier.picName,
       },
-      reviewedByName: nameOf(reviewRow?.approvedBy),
+      reviewedByName: nameOf(reviewRow?.approvedBy) ?? author?.name ?? null,
       approvedByName: nameOf(approveRow?.approvedBy),
       items: po.items.map((item) => ({
         lineNumber: item.lineNumber,

@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCanView } from "@/components/permissions";
+import { useCanEdit, useCanView } from "@/components/permissions";
 import { Lines, Loaded, OrderSteps, RecordPage, Section, Value, type LineColumn } from "@/components/record";
+import { FlowNotes, useFlow } from "@/components/record/flow";
+import { StockCheck, useOrderStock } from "@/components/record/stock-check";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/status-badge";
 import { counted, jumlah, tanggal } from "@/lib/format";
@@ -21,6 +23,8 @@ interface Order {
   soNumber: string;
   poNumber: string;
   poDate: string;
+  /** Null on orders from before the current process. */
+  flow: number | null;
   deliveryDate: string | null;
   status: string;
   notes: string | null;
@@ -60,6 +64,11 @@ export function OrderNeeds({ id }: { id: string }) {
 
 function Sheet({ order, cover }: { order: Order; cover: SoCoverage }) {
   const seesSales = useCanView(["sales"]);
+  const mayBuy = useCanEdit(["purchasing"]);
+  const mayShip = useCanEdit(["warehouse"]);
+  const active = order.flow !== null && !["draft", "cancelled"].includes(order.status);
+  const stock = useOrderStock(active ? order.id : undefined);
+  const flow = useFlow("SalesOrder", active ? order.id : undefined);
   const covered = new Map(cover.items.map((i) => [i.id, i]));
   const items = order.items.map((i): Item => ({ ...i, cover: covered.get(i.id) }));
   const vendorOrders = [...new Map([...order.purchaseOrders, ...order.poSources.map((s) => s.purchaseOrder).filter((p) => !p.deletedAt)].map((p) => [p.id, p])).values()];
@@ -69,12 +78,18 @@ function Sheet({ order, cover }: { order: Order; cover: SoCoverage }) {
     <RecordPage
       form={reading(order.id, "/supply-chain")}
       title={order.soNumber}
-      kind="Procurement needs"
-      listLabel="Procurement"
-      area={["purchasing"]}
+      kind="Items of the order"
+      listLabel="Sales Orders"
+      area={["purchasing", "warehouse"]}
       relatedType="SalesOrder"
       stages={<OrderSteps progress={order.progress} />}
-      actions={open && <Button asChild><Link href={`/supply-chain/purchase-orders/new?soId=${order.id}`}>Create vendor PO</Link></Button>}
+      notices={active && <FlowNotes state={flow} ahead only={["order.goods"]} />}
+      follow={(
+        <>
+          {mayShip && stock.data?.lines.some((l) => l.ready > l.drafted) && <Button asChild><Link href={`/sales/delivery/new?soId=${order.id}`}>Create delivery order</Link></Button>}
+          {open && mayBuy && <Button asChild variant={mayShip ? "outline" : "default"}><Link href={`/supply-chain/purchase-orders/new?soId=${order.id}`}>Create vendor PO</Link></Button>}
+        </>
+      )}
     >
       <Section fields>
         <Value label="Customer">{order.customer.name}</Value>
@@ -83,9 +98,10 @@ function Sheet({ order, cover }: { order: Order; cover: SoCoverage }) {
         {seesSales && <Value label="Full order"><Link className="link" href={`/sales/orders/${order.id}`}>Open Sales Order</Link></Value>}
         {order.notes && <Value label="Note" wide><span className="whitespace-pre-line">{order.notes}</span></Value>}
       </Section>
-      <Section title="Items" note={cover.outstandingItems > 0 ? `${cover.outstandingItems} of ${counted(items.length, "item")} still need to be ordered from a vendor.` : "All items have been ordered from vendors."}>
+      <Section title="Items" note={cover.outstandingItems > 0 ? `${cover.outstandingItems} of ${counted(items.length, "item")} still need to be ordered from a vendor.` : active ? "Nothing requested is waiting for a vendor PO." : "All items have been ordered from vendors."}>
         <Lines label="Items needed" lines={items} columns={COLUMNS} />
       </Section>
+      <StockCheck id={order.id} stock={stock.data} />
       {vendorOrders.length > 0 && (
         <Section title="Vendor POs for this order">
           <ul className="picks">{vendorOrders.map((p) => <li key={p.id} className="field-row"><Link className="link" href={`/supply-chain/purchase-orders/${p.id}`}>{p.poNumber}</Link><StatusBadge kind="PurchaseOrder" status={p.status} /></li>)}</ul>

@@ -3,12 +3,12 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { nextNumber } from "@/lib/document-number";
-import { applyGoodsReceiptToStock, ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
+import { applyGoodsReceiptToStock, countedLine, CountError, ensureAutoGoodsReceipt, openClaim } from "@/lib/goods-receipt";
 import { guard } from "@/lib/rbac";
 
 export async function GET(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing"], "view"); if (denied) return denied; }
+    { const denied = await guard(["warehouse", "purchasing"], "view"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    { const denied = await guard(["purchasing"], "edit"); if (denied) return denied; }
+    { const denied = await guard(["warehouse"], "edit"); if (denied) return denied; }
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -74,6 +74,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const po = await prisma.purchaseOrder.findFirst({ where: { id: poId, companyId, deletedAt: null }, select: { status: true } });
+    if (!po || !["sent", "confirmed", "partial_received", "received", "invoiced"].includes(po.status)) {
+      return NextResponse.json({ error: "The PO must be sent to the vendor before a receipt is recorded." }, { status: 400 });
+    }
+
     const receiptNumber = await nextNumber(prisma, "GR", companyId);
 
     const goodsReceipt = await prisma.$transaction(async (tx) => {
@@ -92,23 +97,23 @@ export async function POST(req: NextRequest) {
             create: items.map((item: any) => ({
               poItemId: item.poItemId || null,
               productId: item.productId || null,
-              quantity: item.quantity,
               unit: item.unit,
-              condition: item.condition || "good",
-              notes: item.notes,
+              ...countedLine(item),
             })),
           },
         },
         include: { items: true },
       });
 
-      await applyGoodsReceiptToStock(tx, { id: gr.id, poId, warehouseId: gr.warehouseId, receiptNumber }, gr.items, session.user!.email!);
+      await applyGoodsReceiptToStock(tx, { id: gr.id, companyId, poId, warehouseId: gr.warehouseId, receiptNumber }, gr.items, session.user!.email!);
+      await openClaim(tx, gr, gr.items, session.user!.email!);
       await ensureAutoGoodsReceipt(tx, poId, session.user!.email!);
       return gr;
     });
 
     return NextResponse.json(goodsReceipt, { status: 201 });
   } catch (error) {
+    if (error instanceof CountError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("POST /api/goods-receipts error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

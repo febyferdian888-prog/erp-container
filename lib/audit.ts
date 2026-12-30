@@ -6,11 +6,12 @@ const AUDITED = new Set([
   "PurchaseRequest", "PurchaseOrder", "GoodsReceipt", "Bill",
   "Customer", "Supplier", "Product", "Project", "WorkOrder", "Employee",
   "Warehouse", "Approval", "Attachment", "UserMembership", "PriceInquiry",
+  "SupplierClaim", "StageException",
 ]);
 
 const LABEL_FIELDS = [
   "number", "poNumber", "soNumber", "invoiceNumber", "paymentNumber", "deliveryNumber", "receiptNumber",
-  "billNumber", "documentLabel", "requestNumber", "projectNumber", "orderNumber", "employeeNumber", "sku", "code", "name", "fileName",
+  "billNumber", "claimNumber", "rule", "documentLabel", "requestNumber", "projectNumber", "orderNumber", "employeeNumber", "sku", "code", "name", "fileName",
 ];
 
 const IGNORED = new Set(["updatedAt", "createdAt", "data"]);

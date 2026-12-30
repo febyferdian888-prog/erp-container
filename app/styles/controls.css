@@ -188,8 +188,8 @@
     .toast button { width: 44px; height: 44px; margin: -12px -12px -12px 0; }
     /* Text buttons keep their place in the line; only the area that answers a thumb grows to 44px. */
     .btn-link { min-height: 0; padding: 0; font-size: inherit; }
-    .btn-link, button.link, .field-value .link { position: relative; }
-    .btn-link::after, button.link::after, .field-value .link::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+    .btn-link, button.link, .field-value .link, .field-row > .link, .sec-note .link { position: relative; }
+    .btn-link::after, button.link::after, .field-value .link::after, .field-row > .link::after, .sec-note .link::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
     /* A link alone in a cell takes the whole cell, so its text stays level with the cells beside it. */
     td:has(> .link:only-child), td:has(> .cell > :is(.link, .link-quiet):only-child) { position: relative; }
     td > .link:only-child, td > .cell > :is(.link, .link-quiet):only-child { position: static; }
