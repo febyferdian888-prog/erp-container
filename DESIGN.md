@@ -80,6 +80,7 @@ Mengikuti "Proses Bisnis PT MDA Amanah Sejahtera" (29 Des 2026). Aturannya di `l
 | Penerimaan pembayaran | Pelanggan sudah mengonfirmasi invoice |
 
 - Hanya dokumen dengan `flow` terisi yang terkena. Dokumen lama (`flow` kosong) tidak pernah terkunci.
+- Order lama yang ditagih sebelum barangnya dibeli tetap muncul di daftar beli Procurement (`lib/orders-to-buy.ts`) sampai ada PO vendor, ditandai "Invoiced, not bought yet".
 - Owner dan Admin bisa membuka satu tahap dengan alasan tertulis. Alasannya tersimpan di `stage_exceptions` dan terlihat di dokumen.
 - Warehouse memegang stok, Purchase Request, goods receipt, dan goods issue. Purchasing memegang vendor dan PO. Sales membuat invoice, Finance mengisi faktur pajak dan pembayaran.
 - Cara menagih dipilih di Sales Order (`billing`, hitungannya di `lib/billing.ts`): "After delivery" satu invoice setelah barang diterima; "Cash before delivery" satu invoice sebelum surat jalan; "Down payment and progress" beberapa invoice (DP, termin, pelunasan).

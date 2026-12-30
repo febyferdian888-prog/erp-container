@@ -172,7 +172,8 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
   const bill = record && billedOf(record.billing, record.items, invoices);
   const held = !flow || flow.later.some((l) => l.rule === "order.payment");
   const step = record?.progress.key ?? "";
-  const buying = old && mayBuy && (step === "needs_purchasing" || step === "partial_purchasing");
+  const unbought = old && !cancelled && (step === "needs_purchasing" || step === "partial_purchasing");
+  const buying = unbought && mayBuy;
   const total = sumOf(draft.lines);
   const next = record && record.billing === "staged" ? nextKind(record, invoices, step === "waiting_invoice") : "full";
   const mayInvoice = !old && !planned && mayBill && !!record?.invoices && !bill?.closed && (advance || step === "waiting_invoice");
@@ -206,7 +207,7 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
       type="SalesOrder"
       files
       stages={record && <OrderSteps progress={record.progress} />}
-      notices={record && !old && !cancelled && <FlowNotes state={flow} ahead={!planned} only={planned ? ["order.quotation"] : service ? ["order.delivery"] : advance ? ["order.payment", "order.goods"] : billed ? [] : ["order.goods"]} />}
+      notices={unbought ? <p className="note" data-tone="warning"><span>{step === "needs_purchasing" ? "There is no vendor PO for these goods yet." : "Some of these goods are not on a vendor PO yet."}{billed && " The customer already has the invoice."} This order is on the Procurement list.</span></p> : record && !old && !cancelled && <FlowNotes state={flow} ahead={!planned} only={planned ? ["order.quotation"] : service ? ["order.delivery"] : advance ? ["order.payment", "order.goods"] : billed ? [] : ["order.goods"]} />}
       follow={record && !cancelled && (
         <>
           {service && !planned && (handover ? handover.status === "draft" && <Button asChild><Link href={`/sales/handovers/${handover.id}`}>Open BASTP</Link></Button> : mayHandOver && <Button asChild variant={mayInvoice ? "outline" : "default"}><Link href={`/sales/handovers/new?soId=${record.id}`}>Create BASTP</Link></Button>)}

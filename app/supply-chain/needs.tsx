@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/status-badge";
 import { ActButton, Fact, WorkList, type Source } from "@/components/work";
 import { ask } from "@/lib/dialog";
 import { counted, daysPast, dueText, jumlah, tanggal } from "@/lib/format";
@@ -25,6 +26,8 @@ export interface Need {
   itemNotes: string | null;
   /** Asked for by Warehouse after the stock check. */
   requested: boolean;
+  /** The customer has the invoice already, so these goods are the ones to buy first. */
+  invoiced: boolean;
   inquiry: { id: string; number: string } | null;
 }
 
@@ -101,7 +104,7 @@ export function Needs({ of, bought, mayEdit }: { of: Source<Need>; bought: Bough
         keyOf={(o) => o.id}
         search={(o) => [o.soNumber, o.customerName, o.customerPoNumber, ...o.lines.flatMap((l) => [l.partNumber, l.description])]}
         hint="Search SO, customer, or item"
-        empty={{ title: "All orders have been purchased", text: "Items Warehouse requests for a Sales Order appear here until they are on a Purchase Order." }}
+        empty={{ title: "All orders have been purchased", text: "Items Warehouse requests for a Sales Order, and orders invoiced before the goods were bought, appear here until they are on a Purchase Order." }}
       >
         {(o) => {
           const pos = bought.find((b) => b.id === o.id)?.existingPos ?? [];
@@ -110,7 +113,7 @@ export function Needs({ of, bought, mayEdit }: { of: Source<Need>; bought: Bough
           return (
             <>
               <div className="min-w-0">
-                <p className="task-title"><Link className="link" href={`/supply-chain/sales-orders/${o.id}`}>{o.soNumber}</Link> {o.customerName}</p>
+                <p className="task-title"><Link className="link" href={`/supply-chain/sales-orders/${o.id}`}>{o.soNumber}</Link> {o.customerName}{o.lines[0].invoiced && <> <Badge tone="warning">Invoiced, not bought yet</Badge></>}</p>
                 <p className="task-meta">
                   <span>
                     Customer PO {o.customerPoNumber}

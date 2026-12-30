@@ -76,7 +76,8 @@ export function deriveSoProgress(f: SoProgressFacts): SoProgress {
 
   if (f.hasInvoice && fullyDelivered) return { key: "done", label: "Completed", tone: "green" };
   if (f.hasInvoice && f.deliveryDebt) return { key: "delivery_debt", label: "Back order (already invoiced)", tone: "amber" };
-  if (f.hasInvoice) return { key: "waiting_delivery", label: "Awaiting delivery", tone: "amber" };
+  // An invoice sent ahead says nothing about the goods, so before anything ships the order still follows its POs.
+  if (f.hasInvoice && (f.hasDelivery || f.procurementSkipped)) return { key: "waiting_delivery", label: "Awaiting delivery", tone: "amber" };
   if (f.hasDelivery && f.deliveryDebt && !fullyDelivered) return { key: "delivery_debt", label: "Back order", tone: "amber" };
   if (f.hasDelivery) {
     return fullyDelivered

@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { ordersToBuy } from "@/lib/orders-to-buy";
 import { loadSoCoverage } from "@/lib/so-procurement";
 
 // Open sales orders that still have items nobody has bought yet: no PO at all, or a PO
@@ -23,12 +24,7 @@ export async function GET() {
 
     const orders = await prisma.salesOrder.findMany({
       where: {
-        companyId: { in: user.memberships.map((m) => m.companyId) },
-        deletedAt: null,
-        OR: [
-          { flow: null, status: { in: ["draft", "confirmed"] }, procurementSkippedAt: null },
-          { flow: { not: null }, status: { not: "cancelled" }, purchaseRequests: { some: { deletedAt: null, status: "approved" } } },
-        ],
+        id: { in: await ordersToBuy(prisma, user.memberships.map((m) => m.companyId)) },
       },
       select: {
         id: true,
