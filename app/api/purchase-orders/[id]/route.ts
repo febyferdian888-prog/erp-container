@@ -7,6 +7,7 @@ import { guard } from "@/lib/rbac";
 import { assertOpen, lockedResponse, purchaseLock } from "@/lib/flow-gate";
 import { settleRequest } from "@/lib/purchase-link";
 import { findUnlinkedProductLines, unlinkedProductMessage, withPartNumbers } from "@/lib/part-registry";
+import { withNextNumber } from "@/lib/document-number";
 import { ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 
 const AUTO_GR_TRIGGER_STATUSES = new Set(["sent", "confirmed"]);
@@ -116,7 +117,7 @@ export async function PUT(
     // Ordering more on a PO that was already complete opens it again; other edits leave it closed.
     const more = !!items && !status && ["received", "invoiced"].includes(existing.status) && items.some((i: any) => Number(i.quantity) > Number(kept.get(i.id)?.quantity ?? 0));
     const reopened = existing.items.some((line) => Number(line.receivedQty) > 0) ? "partial_received" : "confirmed";
-    const purchaseOrder = await prisma.$transaction(async (tx) => {
+    const purchaseOrder = await withNextNumber(() => prisma.$transaction(async (tx) => {
       const updated = await tx.purchaseOrder.update({
         where: { id },
         data: {
@@ -167,7 +168,7 @@ export async function PUT(
 
       await settleRequest(tx, updated.prId);
       return updated;
-    });
+    }));
 
     return NextResponse.json(purchaseOrder);
   } catch (error) {

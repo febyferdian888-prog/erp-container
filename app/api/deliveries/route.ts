@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { formatMdaDeliveryNumber, nextDeliverySequence } from "@/lib/document-number";
+import { formatMdaDeliveryNumber, nextDeliverySequence, withNextNumber } from "@/lib/document-number";
 import { recalcSalesOrderStatus } from "@/lib/workflow";
 import { deliveryLines, DeliveryLineError } from "@/lib/delivery-lines";
 import { FLOW } from "@/lib/flow";
@@ -79,15 +79,14 @@ export async function POST(req: NextRequest) {
     if (!soId) {
       return NextResponse.json({ error: "Choose the Sales Order these goods are for." }, { status: 400 });
     }
-    const checked = await deliveryLines(prisma, { companyId, soId }, items);
-
     const delDate = new Date(deliveryDate);
-    const existingDeliveryNumbers = (
-      await prisma.delivery.findMany({ where: { companyId }, select: { deliveryNumber: true } })
-    ).map((d) => d.deliveryNumber);
-    const deliveryNumber = formatMdaDeliveryNumber(nextDeliverySequence(existingDeliveryNumbers, delDate), delDate);
 
-    const delivery = await prisma.$transaction(async (tx) => {
+    const delivery = await withNextNumber(() => prisma.$transaction(async (tx) => {
+      const existingDeliveryNumbers = (
+        await tx.delivery.findMany({ where: { companyId }, select: { deliveryNumber: true } })
+      ).map((d) => d.deliveryNumber);
+      const deliveryNumber = formatMdaDeliveryNumber(nextDeliverySequence(existingDeliveryNumbers, delDate), delDate);
+      const checked = await deliveryLines(tx, { companyId, soId }, items);
       const created = await tx.delivery.create({
         data: {
           companyId,
@@ -114,7 +113,7 @@ export async function POST(req: NextRequest) {
       });
       await recalcSalesOrderStatus(tx, created.soId);
       return created;
-    }, { timeout: 30000, maxWait: 10000 });
+    }, { timeout: 30000, maxWait: 10000 }));
 
     return NextResponse.json(delivery, { status: 201 });
   } catch (error) {

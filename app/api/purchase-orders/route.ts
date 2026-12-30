@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { nextNumber } from "@/lib/document-number";
+import { nextNumber, withNextNumber } from "@/lib/document-number";
 import { guard } from "@/lib/rbac";
 import { FLOW } from "@/lib/flow";
 import { requestFor, settleRequest } from "@/lib/purchase-link";
@@ -102,8 +102,6 @@ export async function POST(req: NextRequest) {
       if (bad.length) return NextResponse.json({ error: unlinkedProductMessage(bad), code: "PRODUCT_NOT_LINKED" }, { status: 400 });
     }
 
-    const poNumber = await nextNumber(prisma, "PO", companyId);
-
     const sourceSoIds: string[] = [...new Set<string>([...(soIds || []), ...(soId ? [soId] : [])])];
 
     const validSoItemIds = new Set(
@@ -120,7 +118,7 @@ export async function POST(req: NextRequest) {
 
     const request = prId || (await requestFor(prisma, companyId, items.map((i: any) => i.soItemId)));
 
-    const purchaseOrder = await prisma.$transaction(async (tx) => {
+    const purchaseOrder = await withNextNumber(() => prisma.$transaction(async (tx) => {
       const po = await tx.purchaseOrder.create({
         data: {
           companyId,
@@ -130,7 +128,7 @@ export async function POST(req: NextRequest) {
           flow: FLOW,
           soId: sourceSoIds[0] || null,
           sources: { create: sourceSoIds.map((id) => ({ soId: id })) },
-          poNumber,
+          poNumber: await nextNumber(tx, "PO", companyId),
           poDate: new Date(poDate),
           deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
           paymentTerms,
@@ -161,7 +159,7 @@ export async function POST(req: NextRequest) {
       await settleRequest(tx, request);
 
       return po;
-    });
+    }));
 
     return NextResponse.json(purchaseOrder, { status: 201 });
   } catch (error) {

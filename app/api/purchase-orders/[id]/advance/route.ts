@@ -8,7 +8,7 @@ import { ApprovalRequiredError, assertReleaseAllowed } from "@/lib/approval";
 import { assertOpen, lockedResponse, purchaseLock } from "@/lib/flow-gate";
 import { ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 import { loadPoStages } from "@/lib/po-workflow";
-import { nextNumber } from "@/lib/document-number";
+import { nextNumber, withNextNumber } from "@/lib/document-number";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -43,10 +43,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (e instanceof ApprovalRequiredError) return NextResponse.json({ error: e.message, code: "APPROVAL_REQUIRED" }, { status: 400 });
         throw e;
       }
-      await prisma.$transaction(async (tx) => {
+      await withNextNumber(() => prisma.$transaction(async (tx) => {
         await tx.purchaseOrder.update({ where: { id }, data: { status: "sent" } });
         await ensureAutoGoodsReceipt(tx, id, session.user!.email!);
-      });
+      }));
       return NextResponse.json({ ok: true });
     }
 
@@ -55,10 +55,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (Number(po.dpPercent) > 0 && !(stage.dpBill && stage.dpBill.status !== "draft" && stage.dpBill.paidAmount + 0.5 >= stage.dpBill.grandTotal)) {
         return NextResponse.json({ error: "Finance has not paid the DP. Create the DP bill and wait for its payment first." }, { status: 400 });
       }
-      await prisma.$transaction(async (tx) => {
+      await withNextNumber(() => prisma.$transaction(async (tx) => {
         await tx.purchaseOrder.update({ where: { id }, data: { status: "confirmed" } });
         await ensureAutoGoodsReceipt(tx, id, session.user!.email!);
-      });
+      }));
       return NextResponse.json({ ok: true });
     }
 

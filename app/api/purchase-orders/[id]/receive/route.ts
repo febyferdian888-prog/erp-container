@@ -4,8 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
 import { userHasCompanyAccess } from "@/lib/company-access";
-import { nextNumber } from "@/lib/document-number";
-import { applyGoodsReceiptToStock, ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
+import { nextNumber, withNextNumber } from "@/lib/document-number";
+import { applyGoodsReceiptToStock, CountError, ensureAutoGoodsReceipt } from "@/lib/goods-receipt";
 
 // Marks ticked PO lines as received straight from the SCM summary: records a goods receipt for
 // them (full outstanding quantity unless SCM types less), posts stock and PO receivedQty,
@@ -42,13 +42,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       where: { companyId: po.companyId, OR: [{ code: "WH-01" }, { name: { contains: "Main" } }, { name: { contains: "Utama" } }] },
     });
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await withNextNumber(() => prisma.$transaction(async (tx) => {
+      const receiptNumber = await nextNumber(tx, "GR", po.companyId);
+      // Another receipt saved at the same moment may already hold these goods.
+      const now = await tx.purchaseOrderItem.findMany({ where: { id: { in: lines.map((l) => l.item.id) } }, select: { id: true, quantity: true, receivedQty: true } });
+      for (const l of lines) {
+        const line = now.find((i) => i.id === l.item.id);
+        const remaining = line ? Number(line.quantity) - Number(line.receivedQty) : 0;
+        if (l.qty > remaining + 0.0001) throw new CountError(`The quantity of "${l.item.description}" exceeds what is still to be received (${remaining})`);
+      }
       const gr = await tx.goodsReceipt.create({
         data: {
           companyId: po.companyId,
           poId: po.id,
           warehouseId: warehouse?.id ?? null,
-          receiptNumber: await nextNumber(tx, "GR", po.companyId),
+          receiptNumber,
           receiptDate: new Date(),
           status: "received",
           stockApplied: true,
@@ -70,10 +78,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       await applyGoodsReceiptToStock(tx, { id: gr.id, companyId: po.companyId, poId: po.id, warehouseId: gr.warehouseId, receiptNumber: gr.receiptNumber }, gr.items, session.user!.email!);
       await ensureAutoGoodsReceipt(tx, po.id, session.user!.email!);
       return gr;
-    });
+    }));
 
     return NextResponse.json({ ok: true, receiptNumber: result.receiptNumber });
   } catch (error) {
+    if (error instanceof CountError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("POST /api/purchase-orders/[id]/receive error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

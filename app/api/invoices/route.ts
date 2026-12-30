@@ -3,13 +3,15 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { recalcSalesOrderStatus } from "@/lib/workflow";
-import { formatMdaInvoiceNumber, nextInvoiceSequence } from "@/lib/document-number";
+import { formatMdaInvoiceNumber, nextInvoiceSequence, withNextNumber } from "@/lib/document-number";
 import { getAccess, guard } from "@/lib/rbac";
 import { can } from "@/lib/rbac-shared";
 import { FLOW } from "@/lib/flow";
 import { assertOpen, invoicingLock, lockedResponse } from "@/lib/flow-gate";
 import { dueDateFor } from "@/lib/payment-terms";
 import { renderInvoiceKwitansi } from "@/lib/invoice-kwitansi";
+
+class AlreadyInvoicedError extends Error {}
 
 export async function GET(req: NextRequest) {
   try {
@@ -71,25 +73,25 @@ export async function POST(req: NextRequest) {
     if (!soId) {
       return NextResponse.json({ error: "Choose the Sales Order this invoice is for." }, { status: 400 });
     }
-    {
+    const assertInvoiceable = async () => {
       const dup = await prisma.invoice.findFirst({
         where: { soId, deletedAt: null, status: { not: "cancelled" } },
         select: { invoiceNumber: true },
       });
-      if (dup) {
-        return NextResponse.json({ error: `This Sales Order already has invoice ${dup.invoiceNumber}. Cancel or delete it first if you want to create it again.` }, { status: 400 });
-      }
-    }
-
-    assertOpen(await invoicingLock(prisma, soId));
+      if (dup) throw new AlreadyInvoicedError(`This Sales Order already has invoice ${dup.invoiceNumber}. Cancel or delete it first if you want to create it again.`);
+      assertOpen(await invoicingLock(prisma, soId));
+    };
 
     const termsDue = dueDateFor(String(invoiceDate || "").slice(0, 10), paymentTerms);
 
     const invDate = new Date(invoiceDate);
-    const existingInvoiceNumbers = (
-      await prisma.invoice.findMany({ where: { companyId }, select: { invoiceNumber: true } })
-    ).map((i) => i.invoiceNumber);
-    const invoiceNumber = formatMdaInvoiceNumber(nextInvoiceSequence(existingInvoiceNumbers, invDate), invDate);
+    const nextInvoiceNumber = async () => {
+      const existingInvoiceNumbers = (
+        await prisma.invoice.findMany({ where: { companyId }, select: { invoiceNumber: true } })
+      ).map((i) => i.invoiceNumber);
+      await assertInvoiceable();
+      return formatMdaInvoiceNumber(nextInvoiceSequence(existingInvoiceNumbers, invDate), invDate);
+    };
 
     const lineItems = (items || []).map((item: any) => ({
       lineNumber: item.lineNumber,
@@ -109,12 +111,12 @@ export async function POST(req: NextRequest) {
     const access = await getAccess();
     const pph = access && can(access.perms, ["finance"], "edit") ? Math.min(Math.max(Number(pphAmount) || 0, 0), grandTotal) : 0;
 
-    const invoice = await prisma.invoice.create({
+    const invoice = await withNextNumber(async () => prisma.invoice.create({
       data: {
         companyId,
         customerId,
         soId: soId || null,
-        invoiceNumber,
+        invoiceNumber: await nextInvoiceNumber(),
         invoiceDate: new Date(invoiceDate),
         dueDate: termsDue ? new Date(termsDue) : dueDate ? new Date(dueDate) : null,
         paymentTerms,
@@ -133,7 +135,7 @@ export async function POST(req: NextRequest) {
         items: { create: lineItems },
       },
       include: { customer: true, items: true },
-    });
+    }));
 
     await recalcSalesOrderStatus(prisma, invoice.soId);
 
@@ -162,6 +164,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     const locked = lockedResponse(error);
     if (locked) return locked;
+    if (error instanceof AlreadyInvoicedError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("POST /api/invoices error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

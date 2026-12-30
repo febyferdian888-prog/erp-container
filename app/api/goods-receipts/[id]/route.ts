@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
+import { withNextNumber } from "@/lib/document-number";
 import { acceptedQty, applyGoodsReceiptToStock, countedLine, CountError, ensureAutoGoodsReceipt, openClaim } from "@/lib/goods-receipt";
 
 export async function GET(
@@ -79,7 +80,7 @@ export async function PUT(
     const QC_DONE_STATUSES = ["inspected", "accepted", "rejected"];
     const enteringQcDone = QC_DONE_STATUSES.includes(status) && !existing.inspectedByName;
 
-    const goodsReceipt = await prisma.$transaction(async (tx) => {
+    const goodsReceipt = await withNextNumber(() => prisma.$transaction(async (tx) => {
       if (isConfirming) {
         // Two clicks at the same moment must not add the goods to stock twice.
         const [now] = await tx.$queryRaw<{ stockApplied: boolean }[]>`SELECT "stockApplied" FROM "goods_receipts" WHERE "id" = ${id} FOR UPDATE`;
@@ -128,7 +129,7 @@ export async function PUT(
       }
 
       return updated;
-    });
+    }));
 
     return NextResponse.json(goodsReceipt);
   } catch (error) {
@@ -151,7 +152,7 @@ export async function DELETE(
 
     const { id } = await params;
 
-    await prisma.$transaction(async (tx) => {
+    await withNextNumber(() => prisma.$transaction(async (tx) => {
       const gr = await tx.goodsReceipt.findUnique({ where: { id }, include: { items: true } });
       if (!gr) throw new Error("Goods receipt not found");
 
@@ -191,7 +192,7 @@ export async function DELETE(
         data: { status: allReceived ? "received" : anyReceived ? "partial_received" : "confirmed" },
       });
       await ensureAutoGoodsReceipt(tx, gr.poId, session.user!.email!);
-    });
+    }));
 
     return NextResponse.json({ success: true });
   } catch (error) {
