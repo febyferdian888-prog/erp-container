@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { nextNumber } from "@/lib/document-number";
+import { nextNumber, withNextNumber } from "@/lib/document-number";
 import { dpOf, isBilling } from "@/lib/billing";
 import { FLOW } from "@/lib/flow";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
@@ -90,16 +90,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const soNumber = await nextNumber(prisma, "SO", companyId);
-
-    const salesOrder = await prisma.salesOrder.create({
+    const salesOrder = await withNextNumber(async () => prisma.salesOrder.create({
       data: {
         companyId,
         customerId,
         quotationId: quotationId || null,
         poNumber,
         poDate: new Date(poDate),
-        soNumber,
+        soNumber: await nextNumber(prisma, "SO", companyId),
         flow: FLOW,
         ...(isBilling(body.billing) ? { billing: body.billing, dpPercent: dpOf(body) } : {}),
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
@@ -119,7 +117,7 @@ export async function POST(req: NextRequest) {
         },
       },
       include: { customer: true, items: true },
-    });
+    }));
 
     // A customer PO arriving against a sent quotation means the customer accepted it.
     if (quotationId) {

@@ -33,6 +33,27 @@ export async function nextNumber(db: Db, kind: keyof typeof HIGHEST, companyId: 
   return series + String(Math.max(used, after) + 1).padStart(4, "0");
 }
 
+/** The database refused a document number because the company already uses it, as opposed to any other unique column. */
+export function isNumberTaken(error: unknown) {
+  const { code, meta } = (error ?? {}) as { code?: string; meta?: { target?: unknown } };
+  const columns = Array.isArray(meta?.target) ? meta.target.map(String) : [];
+  return code === "P2002" && columns.includes("companyId") && columns.some((c) => /number$/i.test(c));
+}
+
+/**
+ * Two people saving at the same moment pick the same next number; the later save runs again and takes the one after.
+ * `save` reads the number itself, before any check another save can change, so a second try checks again too.
+ */
+export async function withNextNumber<T>(save: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await save();
+    } catch (error) {
+      if (!isNumberTaken(error) || tries === 8) throw error;
+    }
+  }
+}
+
 // PT MDA's own numbering, used on paper long before this app existed — kept so
 // invoices, quotations, and surat jalan generated here read exactly like the
 // ones the company has always issued (Tahap 9 audit: system-generated numbers

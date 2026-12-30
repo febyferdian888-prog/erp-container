@@ -4,7 +4,9 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/rbac";
 import { findUnregisteredParts, unregisteredMessage } from "@/lib/part-registry";
-import { formatMdaQuotationNumber, nextQuotationSequence } from "@/lib/document-number";
+import { formatMdaQuotationNumber, isNumberTaken, nextQuotationSequence, withNextNumber } from "@/lib/document-number";
+
+const numberUsed = () => NextResponse.json({ error: "This quotation number is already used." }, { status: 400 });
 
 export async function GET(req: NextRequest) {
   try {
@@ -94,20 +96,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let quotationNumber = number;
-    if (!quotationNumber) {
+    const nextQuotationNumber = async () => {
       const qDate = new Date(quotationDate);
       const existingNumbers = (
         await prisma.quotation.findMany({ where: { companyId }, select: { number: true } })
       ).map((q) => q.number);
-      quotationNumber = formatMdaQuotationNumber(nextQuotationSequence(existingNumbers), qDate);
-    } else {
+      return formatMdaQuotationNumber(nextQuotationSequence(existingNumbers), qDate);
+    };
+    if (number) {
       const existing = await prisma.quotation.findUnique({
-        where: { companyId_number: { companyId, number: quotationNumber } },
+        where: { companyId_number: { companyId, number } },
       });
-      if (existing) {
-        return NextResponse.json({ error: "This quotation number is already used." }, { status: 400 });
-      }
+      if (existing) return numberUsed();
     }
 
     if (rfqId) {
@@ -117,12 +117,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const quotation = await prisma.quotation.create({
+    const save = async () => prisma.quotation.create({
       data: {
         companyId,
         customerId,
         rfqId: rfqId || null,
-        number: quotationNumber,
+        number: number || (await nextQuotationNumber()),
         quotationDate: new Date(quotationDate),
         expiryDate: new Date(expiryDate),
         paymentTerms,
@@ -149,6 +149,11 @@ export async function POST(req: NextRequest) {
       },
       include: { customer: true, items: true },
     });
+    // A number the user typed is never swapped for another one.
+    const quotation = number
+      ? await save().catch((error) => { if (isNumberTaken(error)) return null; throw error; })
+      : await withNextNumber(save);
+    if (!quotation) return numberUsed();
 
     if (rfqId) {
       await prisma.rFQ.update({ where: { id: rfqId }, data: { status: "quoted" } }).catch(() => {});

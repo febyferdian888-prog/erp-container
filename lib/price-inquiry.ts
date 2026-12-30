@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { nextNumber } from "@/lib/document-number";
+import { nextNumber, withNextNumber } from "@/lib/document-number";
 import { FLOW } from "@/lib/flow";
 import { requestFor, settleRequest } from "@/lib/purchase-link";
 import { normPart } from "@/lib/part-match";
@@ -36,7 +36,6 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
 
   const created: { id: string; poNumber: string; supplierId: string; total: number; lines: number }[] = [];
   for (const [supplierId, items] of bySupplier) {
-    const poNumber = await nextNumber(prisma, "PO", inquiry.companyId);
     const lines = items.map((item, idx) => {
       const price = Number(item.quotes.find((q) => q.supplierId === supplierId)!.unitPrice);
       const productId = item.partNumber ? productBySku.get(normPart(item.partNumber)) ?? null : null;
@@ -58,25 +57,30 @@ export async function createPurchaseOrdersFromAward(inquiryId: string, userEmail
     const poSoIds = [...new Set(items.map((i) => (i.soItemId ? soOfItem.get(i.soItemId) : undefined)).filter((v): v is string => !!v))];
     if (!poSoIds.length && inquiry.soId) poSoIds.push(inquiry.soId);
     const prId = inquiry.prId ?? (await requestFor(prisma, inquiry.companyId, items.map((i) => i.soItemId)));
-    const po = await prisma.purchaseOrder.create({
-      data: {
-        companyId: inquiry.companyId,
-        supplierId,
-        prId,
-        flow: FLOW,
-        soId: poSoIds[0] ?? inquiry.soId,
-        sources: { create: poSoIds.map((soId) => ({ soId })) },
-        poNumber,
-        poDate: new Date(),
-        status: "draft",
-        notes: `From price inquiry ${inquiry.number}`,
-        createdBy: userEmail,
-        items: { create: lines.map((l) => l.data) },
-      },
-    });
-    await prisma.priceInquiryItem.updateMany({ where: { id: { in: items.map((i) => i.id) } }, data: { poId: po.id } });
+    const po = await withNextNumber(() => prisma.$transaction(async (tx) => {
+      const made = await tx.purchaseOrder.create({
+        data: {
+          companyId: inquiry.companyId,
+          supplierId,
+          prId,
+          flow: FLOW,
+          soId: poSoIds[0] ?? inquiry.soId,
+          sources: { create: poSoIds.map((soId) => ({ soId })) },
+          poNumber: await nextNumber(tx, "PO", inquiry.companyId),
+          poDate: new Date(),
+          status: "draft",
+          notes: `From price inquiry ${inquiry.number}`,
+          createdBy: userEmail,
+          items: { create: lines.map((l) => l.data) },
+        },
+      });
+      const { count } = await tx.priceInquiryItem.updateMany({ where: { id: { in: items.map((i) => i.id) }, poId: null }, data: { poId: made.id } });
+      // Someone else turned these items into a PO at the same moment.
+      if (count !== items.length) throw new Error("No chosen items need a PO.");
+      return made;
+    }));
     await settleRequest(prisma, prId);
-    created.push({ id: po.id, poNumber, supplierId, total: r2(lines.reduce((s, l) => s + l.data.subtotal, 0)), lines: lines.length });
+    created.push({ id: po.id, poNumber: po.poNumber, supplierId, total: r2(lines.reduce((s, l) => s + l.data.subtotal, 0)), lines: lines.length });
   }
 
   const remaining = await prisma.priceInquiryItem.count({ where: { inquiryId, poId: null } });

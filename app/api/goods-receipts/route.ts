@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { nextNumber } from "@/lib/document-number";
+import { nextNumber, withNextNumber } from "@/lib/document-number";
 import { applyGoodsReceiptToStock, countedLine, CountError, ensureAutoGoodsReceipt, openClaim } from "@/lib/goods-receipt";
 import { guard } from "@/lib/rbac";
 
@@ -63,25 +63,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const pendingDraft = await prisma.goodsReceipt.findFirst({
-      where: { poId, deletedAt: null, autoCreated: true, stockApplied: false },
-      select: { receiptNumber: true },
-    });
-    if (pendingDraft) {
-      return NextResponse.json(
-        { error: `This PO already has draft receipt ${pendingDraft.receiptNumber} waiting to be confirmed. Confirm that draft instead of creating a new one.` },
-        { status: 400 }
-      );
-    }
-
     const po = await prisma.purchaseOrder.findFirst({ where: { id: poId, companyId, deletedAt: null }, select: { status: true } });
     if (!po || !["sent", "confirmed", "partial_received", "received", "invoiced"].includes(po.status)) {
       return NextResponse.json({ error: "The PO must be sent to the vendor before a receipt is recorded." }, { status: 400 });
     }
 
-    const receiptNumber = await nextNumber(prisma, "GR", companyId);
-
-    const goodsReceipt = await prisma.$transaction(async (tx) => {
+    const goodsReceipt = await withNextNumber(() => prisma.$transaction(async (tx) => {
+      const receiptNumber = await nextNumber(tx, "GR", companyId);
+      const pendingDraft = await tx.goodsReceipt.findFirst({
+        where: { poId, deletedAt: null, autoCreated: true, stockApplied: false },
+        select: { receiptNumber: true },
+      });
+      if (pendingDraft) throw new CountError(`This PO already has draft receipt ${pendingDraft.receiptNumber} waiting to be confirmed. Confirm that draft instead of creating a new one.`);
       const gr = await tx.goodsReceipt.create({
         data: {
           companyId,
@@ -109,7 +102,7 @@ export async function POST(req: NextRequest) {
       await openClaim(tx, gr, gr.items, session.user!.email!);
       await ensureAutoGoodsReceipt(tx, poId, session.user!.email!);
       return gr;
-    });
+    }));
 
     return NextResponse.json(goodsReceipt, { status: 201 });
   } catch (error) {
