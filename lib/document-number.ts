@@ -76,12 +76,17 @@ export function formatMdaDeliveryNumber(seq: number, date: Date): string {
   return `${pad3(seq)}/SJ-MDA/${romanMonth(date)}/${date.getFullYear()}`;
 }
 
+export function formatMdaHandoverNumber(seq: number, date: Date): string {
+  return `${pad3(seq)}/MDA-HO/BASTP/${romanMonth(date)}/${date.getFullYear()}`;
+}
+
 export function formatMdaQuotationNumber(seq: number, date: Date): string {
   return `${String(seq).padStart(4, "0")}/MDA/${romanMonth(date)}-${date.getFullYear()}`;
 }
 
 const MDA_INVOICE_RE = /^(\d+)\/MDA-INV\/[IVXLC]+\/\d{4}$/i;
 const MDA_DELIVERY_RE = /^(\d+)\/SJ-MDA\/[IVXLC]+\/\d{4}$/i;
+const MDA_HANDOVER_RE = /^(\d+)\/MDA-HO\/BASTP\/[IVXLC]+\/\d{4}$/i;
 const MDA_QUOTATION_RE = /^(\d+)\/MDA\/[IVXLC]+-\d{4}$/i;
 
 /**
@@ -113,6 +118,19 @@ export function nextDeliverySequence(existingNumbers: string[]): number {
 
 export function nextQuotationSequence(existingNumbers: string[]): number {
   return nextInSeries(existingNumbers, MDA_QUOTATION_RE, LAST_ON_PAPER.quotation);
+}
+
+/**
+ * BASTP 011 (Waskita, November 2025) was the last of its own series on paper; later ones borrowed the number of an
+ * invoice or a delivery order. None of them is in this app, so the company's own invoices tell that the paper series applies.
+ */
+export async function nextHandoverNumber(db: Db, companyId: string, date: Date) {
+  const [rows, ours] = await Promise.all([
+    db.workHandover.findMany({ where: { companyId }, select: { number: true } }),
+    db.invoice.findFirst({ where: { companyId, invoiceNumber: { contains: "/MDA-INV/" } }, select: { id: true } }),
+  ]);
+  const highest = Math.max(ours ? 11 : 0, ...rows.map((r) => Number(r.number.match(MDA_HANDOVER_RE)?.[1] ?? 0)));
+  return formatMdaHandoverNumber(highest + 1, date);
 }
 
 /** A kwitansi carries the number of its invoice: 062/MDA-INV/XII/2026 gives 062/MDA-HO/Kwitansi/XII/2026. */

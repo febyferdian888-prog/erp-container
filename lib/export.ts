@@ -79,11 +79,12 @@ const co = (ctx: Ctx) => ({ companyId: { in: ctx.companyIds } });
 const name = (r?: { name?: string | null } | null) => r?.name ?? null;
 
 async function attachmentScope(ctx: Ctx) {
-  const [rfqs, quotations, salesOrders, deliveries, invoices, payments, purchaseRequests, purchaseOrders, goodsReceipts, priceInquiries, bills, projects, workOrders] = await Promise.all([
+  const [rfqs, quotations, salesOrders, deliveries, handovers, invoices, payments, purchaseRequests, purchaseOrders, goodsReceipts, priceInquiries, bills, projects, workOrders] = await Promise.all([
     prisma.rFQ.findMany({ where: co(ctx), select: { id: true } }),
     prisma.quotation.findMany({ where: co(ctx), select: { id: true } }),
     prisma.salesOrder.findMany({ where: co(ctx), select: { id: true } }),
     prisma.delivery.findMany({ where: co(ctx), select: { id: true } }),
+    prisma.workHandover.findMany({ where: co(ctx), select: { id: true } }),
     prisma.invoice.findMany({ where: co(ctx), select: { id: true } }),
     prisma.payment.findMany({ where: co(ctx), select: { id: true } }),
     prisma.purchaseRequest.findMany({ where: co(ctx), select: { id: true } }),
@@ -95,7 +96,7 @@ async function attachmentScope(ctx: Ctx) {
     prisma.workOrder.findMany({ where: co(ctx), select: { id: true } }),
   ]);
   const refs = [
-    ["RFQ", rfqs], ["Quotation", quotations], ["SalesOrder", salesOrders], ["Delivery", deliveries],
+    ["RFQ", rfqs], ["Quotation", quotations], ["SalesOrder", salesOrders], ["Delivery", deliveries], ["WorkHandover", handovers],
     ["Invoice", invoices], ["Payment", payments], ["PurchaseRequest", purchaseRequests], ["PurchaseOrder", purchaseOrders],
     ["GoodsReceipt", goodsReceipts], ["PriceInquiry", priceInquiries], ["Bill", bills], ["Project", projects], ["WorkOrder", workOrders],
   ] as const;
@@ -176,6 +177,13 @@ export const DATASETS: Dataset[] = [
       sheet: "Delivery Orders", itemSheet: "DO Item", numberKey: "deliveryNumber",
       headExtras: (r) => ({ Customer: name(r.customer), "SO Number": r.salesOrder?.soNumber ?? null, Warehouse: name(r.warehouse) }),
     }),
+  },
+  {
+    key: "handovers", label: "BASTP", group: "Sales", area: "sales", dated: true,
+    load: async (ctx) => {
+      const rows = await prisma.workHandover.findMany({ where: { ...co(ctx), deletedAt: null, ...range("handoverDate", ctx) }, include: { salesOrder: { include: { customer: true } } }, orderBy: { handoverDate: "asc" } });
+      return [{ name: "BASTP", rows: rows.map((r) => flat(r as unknown as Record<string, unknown>, { Customer: r.salesOrder.customer.name, "SO Number": r.salesOrder.soNumber })) }];
+    },
   },
   // ---- pengadaan & stok
   {

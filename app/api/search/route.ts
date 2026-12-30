@@ -42,6 +42,12 @@ export async function GET(req: NextRequest) {
           .then((rows) => rows.map((r) => ({ id: r.id, kind: "Delivery order", label: r.deliveryNumber, sub: `Delivery order, ${r.customer.name}`, href: `/sales/delivery/${r.id}`, status: statusInfo("Delivery", r.status) }))),
       );
     }
+    if (may("sales", "operational")) {
+      jobs.push(
+        prisma.workHandover.findMany({ where: { ...live, OR: [{ number: like }, { works: like }] }, select: { id: true, number: true, status: true, salesOrder: { select: { customer: { select: { name: true } } } } }, ...recent })
+          .then((rows) => rows.map((r) => ({ id: r.id, kind: "BASTP", label: r.number, sub: `BASTP, ${r.salesOrder.customer.name}`, href: `/sales/handovers/${r.id}`, status: statusInfo("WorkHandover", r.status) }))),
+      );
+    }
     if (may("purchasing", "warehouse")) {
       jobs.push(
         prisma.purchaseRequest.findMany({ where: { ...live, OR: [{ requestNumber: like }, { requestedBy: like }] }, select: { id: true, requestNumber: true, status: true, department: true }, ...recent })

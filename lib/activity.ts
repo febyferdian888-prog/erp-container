@@ -14,7 +14,7 @@ export interface ActivityItem {
 
 /** Whose view rights open the history of each kind of record. */
 export const HISTORY_AREA: Record<string, Area[]> = {
-  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales"], Delivery: ["sales", "warehouse"], Customer: ["sales"],
+  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales"], Delivery: ["sales", "warehouse"], WorkHandover: ["sales", "operational"], Customer: ["sales"],
   Invoice: ["sales", "finance"], Payment: ["finance"],
   Bill: ["finance", "purchasing"],
   PurchaseRequest: ["purchasing", "warehouse"], PurchaseOrder: ["purchasing"], GoodsReceipt: ["purchasing", "warehouse"], PriceInquiry: ["purchasing"], Supplier: ["purchasing"], Warehouse: ["purchasing", "warehouse"],
@@ -39,6 +39,8 @@ const FIELDS: Record<string, { label: string; kind: Kind }> = {
   receiptDate: field("Date received", "date"), paymentDate: field("Payment date", "date"), startDate: field("Start", "date"), targetEndDate: field("Target completion", "date"), actualEndDate: field("Completed", "date"),
   inquiryDate: field("Request date", "date"), neededDate: field("Needed by", "date"), targetCloseDate: field("Target close", "date"), nextFollowUpAt: field("Follow-up", "date"),
   taxInvoiceNumber: field("Tax invoice number"), taxInvoiceDate: field("Tax invoice date", "date"), vendorTaxInvoiceNumber: field("Vendor tax invoice"), pphProofNumber: field("PPh withholding slip"),
+  spmkNumber: field("SPMK number"), spmkDate: field("SPMK date", "date"), handoverDate: field("BASTP date", "date"), place: field("Signed at"), works: field("Finished work"),
+  handedByName: field("Name for our company"), handedByTitle: field("Position"), receivedByTitle: field("Position at the customer"),
   paymentTerms: field("Payment terms"), shipToAddress: field("Delivery address"), shippingAddress: field("Delivery address"), vehicleNumber: field("Vehicle"), driverName: field("Driver"),
   receivedByName: field("Recipient"), inspectedByName: field("Inspector"), requestedBy: field("Requested by"), department: field("Department"), position: field("Position"), responsible: field("Person in charge"),
   method: field("Payment method"), leaveType: field("Leave type"),
@@ -124,7 +126,7 @@ export function describeActivity(type: string, row: LogRow): ActivityItem {
 /** Kinds of records in the audit log, with the page that shows one. */
 export const LOGGED: Record<string, { label: string; page?: string }> = {
   RFQ: { label: "RFQ", page: "/sales/rfq" }, Quotation: { label: "Quotation", page: "/sales/quotations" }, SalesOrder: { label: "Sales Order", page: "/sales/orders" },
-  Delivery: { label: "Delivery order", page: "/sales/delivery" }, Customer: { label: "Customer", page: "/sales/customers" },
+  Delivery: { label: "Delivery order", page: "/sales/delivery" }, WorkHandover: { label: "BASTP", page: "/sales/handovers" }, Customer: { label: "Customer", page: "/sales/customers" },
   Invoice: { label: "Invoice", page: "/finance/invoices" }, Payment: { label: "Payment" }, Bill: { label: "Vendor bill", page: "/supply-chain/bills" },
   PurchaseRequest: { label: "Purchase Request", page: "/supply-chain/purchase-requests" }, PriceInquiry: { label: "Price comparison", page: "/supply-chain/price-inquiries" },
   PurchaseOrder: { label: "Purchase Order", page: "/supply-chain/purchase-orders" }, GoodsReceipt: { label: "Goods receipt", page: "/supply-chain/goods-receipts" },

@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
 import { loadSoProgress } from "@/lib/so-progress";
+import { spmkOf } from "@/lib/service-work";
 import { dpOf, isBilling } from "@/lib/billing";
 import { loadBilling } from "@/lib/order-billing";
 import { rupiah } from "@/lib/format";
@@ -28,6 +29,7 @@ export async function GET(
         quotation: { select: { id: true, number: true } },
         items: { orderBy: { lineNumber: "asc" } },
         deliveries: { where: { deletedAt: null }, select: { id: true, deliveryNumber: true, status: true } },
+        handovers: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true, number: true, status: true } },
         invoices: { where: { deletedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true, invoiceNumber: true, status: true, kind: true, totalAmount: true, grandTotal: true, paidAmount: true, pphAmount: true, dueDate: true } },
         purchaseRequests: { where: { deletedAt: null }, select: { id: true, requestNumber: true, status: true } },
         purchaseOrders: { where: { deletedAt: null }, select: { id: true, poNumber: true, status: true } },
@@ -76,7 +78,7 @@ export async function PUT(
     if (before.flow !== null && status && status !== before.status) {
       if (status === "invoiced") assertOpen(await signedLock(prisma, id));
       if (["partially_delivered", "delivered"].includes(status)) {
-        return NextResponse.json({ error: "This stage follows from the delivery orders and the invoice, so it cannot be set by hand." }, { status: 400 });
+        return NextResponse.json({ error: "This stage follows from the delivery orders or the BASTP and the invoice, so it cannot be set by hand." }, { status: 400 });
       }
       if (before.status === "draft" && status === "confirmed") {
         assertOpen(await orderLock(prisma, { ...before, quotationId: quotationId || before.quotationId }));
@@ -105,6 +107,7 @@ export async function PUT(
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
         status,
         notes,
+        ...(body.spmkNumber !== undefined ? spmkOf(body) : {}),
         ...billing,
         ...(items
           ? {

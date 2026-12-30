@@ -81,7 +81,7 @@ export const EmployeePicker = pickerOf<EmployeeRow>({
   href: (id) => `/hr/employees/${id}`, create: { label: "New employee", href: "/hr/employees/new", area: ["hr"] },
 });
 
-export interface OrderRow { id: string; soNumber: string; poNumber: string; status: string; customerId: string; projectId?: string | null; customer: { name: string } }
+export interface OrderRow { id: string; soNumber: string; poNumber: string; status: string; customerId: string; projectId?: string | null; customer: { name: string }; progress?: { key: string; service?: boolean } }
 export const OrderPicker = pickerOf<OrderRow>({
   url: "/api/sales-orders", placeholder: "Search SO number, PO number, or customer", choice: (o) => ({ value: o.id, label: o.soNumber, note: `${o.customer.name}, ${o.poNumber}` }),
   href: (id) => `/sales/orders/${id}`,

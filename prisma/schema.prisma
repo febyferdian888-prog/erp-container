@@ -133,6 +133,7 @@ model Company {
   priceInquiries    PriceInquiry[]
   employees         Employee[]
   stageExceptions   StageException[]
+  workHandovers     WorkHandover[]
 
   @@map("companies")
 }
@@ -569,6 +570,8 @@ model SalesOrder {
   flow Int? // set on orders raised since the business-process rules went live (lib/flow.ts); null = older record, never locked
   billing String @default("delivery") // delivery, cbd (invoice and payment before the goods leave), staged (down payment, terms, final); see lib/billing.ts
   dpPercent Decimal? @db.Decimal(5, 2) // agreed down payment of a staged order; goods wait until it is paid
+  spmkNumber    String?   // the customer's instruction to start the work (SPMK), for services
+  spmkDate      DateTime?
   deliveryDate  DateTime?
   notes         String?
   createdBy     String?
@@ -591,6 +594,7 @@ model SalesOrder {
   billItems     BillItem[]
   priceInquiries PriceInquiry[]
   purchaseRequests PurchaseRequest[]
+  handovers     WorkHandover[]
 
   @@unique([companyId, soNumber])
   @@index([companyId])
@@ -1774,4 +1778,33 @@ model StageException {
   @@unique([referenceType, referenceId, rule])
   @@index([companyId])
   @@map("stage_exceptions")
+}
+
+// BASTP: the customer signs for finished work on an order that holds services only.
+model WorkHandover {
+  id              String    @id @default(cuid())
+  companyId       String
+  soId            String
+  number          String    // 012/MDA-HO/BASTP/XII/2026
+  handoverDate    DateTime
+  place           String    // where it is signed
+  works           String    // one finished job per line
+  handedByName    String?
+  handedByTitle   String?
+  receivedByName  String?
+  receivedByTitle String?
+  receivedAt      DateTime?
+  status          String    @default("draft") // draft, signed, cancelled
+  notes           String?
+  createdBy       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesOrder SalesOrder @relation(fields: [soId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, number])
+  @@index([soId])
+  @@map("work_handovers")
 }

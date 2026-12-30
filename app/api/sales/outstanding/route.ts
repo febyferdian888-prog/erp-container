@@ -8,6 +8,7 @@ import { percentOf } from "@/lib/format";
 import { guard } from "@/lib/rbac";
 import { ISSUED, serviceCheck } from "@/lib/stock-check";
 import { loadBilling } from "@/lib/order-billing";
+import { loadServiceWork } from "@/lib/service-work";
 import { loadSoProgress } from "@/lib/so-progress";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -77,11 +78,13 @@ export async function GET() {
       orderBy: { poDate: "asc" },
     });
     const ids = orders.map((o) => o.id);
-    const [progress, billing, isService] = await Promise.all([loadSoProgress(prisma, ids), loadBilling(prisma, ids), serviceCheck(prisma, companyIds)]);
+    const [progress, billing, isService, work] = await Promise.all([loadSoProgress(prisma, ids), loadBilling(prisma, ids), serviceCheck(prisma, companyIds), loadServiceWork(prisma, ids)]);
 
     const open = orders.filter((o) => progress[o.id]?.key !== "done");
 
+    // Services wait here for their BASTP, and move on to invoicing once it is written.
     const deliveryAll = open
+      .filter((o) => !work.get(o.id)?.handover)
       .map((o) => {
         // The link to the order line comes first: the customer's papers may use another part number.
         const pool = new Map<string, number>();
@@ -113,6 +116,7 @@ export async function GET() {
         late: isPast(o.deliveryDate, now),
         stage: progress[o.id]?.label ?? "-",
         current: o.flow !== null,
+        service: work.has(o.id) && o.status !== "draft",
         ready: ["ready_to_ship", "partial_delivery", "partial_received"].includes(progress[o.id]?.key ?? "") && !billing[o.id].hold,
         hasDelivery: o.deliveries.length > 0,
         debtAt: o.deliveryDebtAt,
@@ -132,8 +136,8 @@ export async function GET() {
         return o.status !== "draft" && (o.billing === "cbd" || (o.billing === "staged" && nextKind(o, o.invoices, false) === "dp"));
       })
       .map((o) => {
-        const delivered = o.deliveries.reduce((s, d) => s + d.items.reduce((a, i) => a + Number(i.quantity), 0), 0);
         const ordered = o.items.reduce((s, i) => s + Number(i.quantity), 0);
+        const delivered = work.get(o.id)?.handover ? ordered : o.deliveries.reduce((s, d) => s + d.items.reduce((a, i) => a + Number(i.quantity), 0), 0);
         const signed = progress[o.id]?.key === "waiting_invoice";
         const kind = o.billing === "staged" ? nextKind(o, o.invoices, signed) : "full";
         return {

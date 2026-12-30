@@ -16,7 +16,7 @@ type Job = Promise<RelatedGroup | null>;
 
 /** Which area must be viewable before the record's own connections are listed. */
 const OWN_AREA: Record<string, Area[]> = {
-  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales", "purchasing", "warehouse"], Delivery: ["sales", "warehouse"], Customer: ["sales"],
+  RFQ: ["sales"], Quotation: ["sales"], SalesOrder: ["sales", "purchasing", "warehouse"], Delivery: ["sales", "warehouse"], WorkHandover: ["sales", "operational"], Customer: ["sales"],
   Invoice: ["sales", "finance"], Payment: ["finance"], VendorPayment: ["finance"], JournalEntry: ["finance"],
   Bill: ["finance", "purchasing"],
   PurchaseRequest: ["purchasing", "warehouse"], PurchaseOrder: ["purchasing"], GoodsReceipt: ["purchasing", "warehouse"], PriceInquiry: ["purchasing"], Supplier: ["purchasing"], Warehouse: ["purchasing", "warehouse"],
@@ -49,6 +49,9 @@ function finders(perms: Permissions, companyId: string) {
     deliveries: (where: Prisma.DeliveryWhereInput, all?: string) => group(may("sales", "warehouse"), "Delivery orders",
       () => prisma.delivery.count({ where: { ...own, ...where } }),
       async () => (await prisma.delivery.findMany({ where: { ...own, ...where }, select: { id: true, deliveryNumber: true, status: true }, ...recent })).map((r) => ({ label: r.deliveryNumber, note: state("Delivery", r.status), href: `/sales/delivery/${r.id}` })), all),
+    handovers: (where: Prisma.WorkHandoverWhereInput, all?: string) => group(may("sales", "operational"), "BASTP",
+      () => prisma.workHandover.count({ where: { ...own, ...where } }),
+      async () => (await prisma.workHandover.findMany({ where: { ...own, ...where }, select: { id: true, number: true, status: true }, ...recent })).map((r) => ({ label: r.number, note: state("WorkHandover", r.status), href: `/sales/handovers/${r.id}` })), all),
     invoices: (where: Prisma.InvoiceWhereInput, all?: string) => group(may("sales", "finance"), "Invoices",
       () => prisma.invoice.count({ where: { ...own, ...where } }),
       async () => (await prisma.invoice.findMany({ where: { ...own, ...where }, select: { id: true, invoiceNumber: true, status: true }, ...recent })).map((r) => ({ label: r.invoiceNumber, note: state("Invoice", r.status), href: `/finance/invoices/${r.id}` })), all),
@@ -103,7 +106,7 @@ async function connections(type: string, id: string, perms: Permissions, company
   switch (type) {
     case "Customer": {
       const { name } = await prisma.customer.findUniqueOrThrow({ where: { id }, select: { name: true } });
-      return [f.quotations({ customerId: id }, find("/sales/quotations", name)), f.orders({ customerId: id }, find("/sales/orders", name)), f.deliveries({ customerId: id }, find("/sales/delivery", name)), f.invoices({ customerId: id }, find("/finance/invoices", name)), f.projects({ customerId: id }, find("/operational/projects", name))];
+      return [f.quotations({ customerId: id }, find("/sales/quotations", name)), f.orders({ customerId: id }, find("/sales/orders", name)), f.deliveries({ customerId: id }, find("/sales/delivery", name)), f.handovers({ salesOrder: { customerId: id } }, find("/sales/handovers", name)), f.invoices({ customerId: id }, find("/finance/invoices", name)), f.projects({ customerId: id }, find("/operational/projects", name))];
     }
     case "Supplier": {
       const { name } = await prisma.supplier.findUniqueOrThrow({ where: { id }, select: { name: true } });
@@ -115,12 +118,14 @@ async function connections(type: string, id: string, perms: Permissions, company
       return [f.rfqs({ quotations: { some: { id } } }), f.orders({ quotationId: id })];
     case "SalesOrder": {
       const { soNumber } = await prisma.salesOrder.findUniqueOrThrow({ where: { id }, select: { soNumber: true } });
-      return [f.quotations({ salesOrders: { some: { id } } }), f.inquiries({ soId: id }), f.purchaseOrders({ OR: [{ soId: id }, { sources: { some: { soId: id } } }] }, find("/supply-chain/purchase-orders", soNumber)), f.deliveries({ soId: id }, find("/sales/delivery", soNumber)), f.invoices({ soId: id })];
+      return [f.quotations({ salesOrders: { some: { id } } }), f.inquiries({ soId: id }), f.purchaseOrders({ OR: [{ soId: id }, { sources: { some: { soId: id } } }] }, find("/supply-chain/purchase-orders", soNumber)), f.deliveries({ soId: id }, find("/sales/delivery", soNumber)), f.handovers({ soId: id }), f.invoices({ soId: id })];
     }
     case "Delivery":
       return [f.orders({ deliveries: { some: { id } } }), f.invoices({ OR: [{ deliveries: { some: { id } } }, { salesOrder: { deliveries: { some: { id } } } }] })];
+    case "WorkHandover":
+      return [f.orders({ handovers: { some: { id } } }), f.invoices({ salesOrder: { handovers: { some: { id } } } })];
     case "Invoice":
-      return [f.orders({ invoices: { some: { id } } }), f.deliveries({ OR: [{ invoiceId: id }, { salesOrder: { invoices: { some: { id } } } }] }), f.receipts({ OR: [{ referenceType: "Invoice", referenceId: id }, { allocations: { some: { invoiceId: id } } }] }), f.journal("Invoice", id)];
+      return [f.orders({ invoices: { some: { id } } }), f.handovers({ salesOrder: { invoices: { some: { id } } } }), f.deliveries({ OR: [{ invoiceId: id }, { salesOrder: { invoices: { some: { id } } } }] }), f.receipts({ OR: [{ referenceType: "Invoice", referenceId: id }, { allocations: { some: { invoiceId: id } } }] }), f.journal("Invoice", id)];
     case "Payment":
     case "VendorPayment": {
       const { referenceId } = await prisma.payment.findUniqueOrThrow({ where: { id }, select: { referenceId: true } });

@@ -65,11 +65,13 @@ const ORDER_AT: Record<string, number> = {
   draft: 0, needs_purchasing: 0, partial_purchasing: 0, waiting_vendor: 1, partial_received: 1, waiting_payment: 2, ready_to_ship: 2,
   partial_delivery: 3, waiting_signature: 3, delivery_debt: 3, waiting_delivery: 3, waiting_invoice: 4, done: 5,
 };
+const SERVICE = ["Order", "Work and BASTP", "Invoice", "Completed"];
+const SERVICE_AT: Record<string, number> = { draft: 0, waiting_payment: 1, waiting_handover: 1, waiting_signature: 1, waiting_invoice: 2, done: 3 };
 
-/** Where a sales order really is, worked out from its POs, deliveries, and invoices. */
-export function OrderSteps({ progress }: { progress: { key: string; label: string } }) {
-  const at = ORDER_AT[progress.key] ?? -1;
-  const stages: Stage[] = ORDER.map((label, i) => ({ key: label, label: i === at ? progress.label : label, state: at < 0 ? undefined : i < at ? "done" : i === at ? "now" : undefined }));
+/** Where a sales order really is, worked out from its POs, deliveries or BASTP, and invoices. */
+export function OrderSteps({ progress }: { progress: { key: string; label: string; service?: boolean } }) {
+  const at = (progress.service ? SERVICE_AT : ORDER_AT)[progress.key] ?? -1;
+  const stages: Stage[] = (progress.service ? SERVICE : ORDER).map((label, i) => ({ key: label, label: i === at ? progress.label : label, state: at < 0 ? undefined : i < at ? "done" : i === at ? "now" : undefined }));
   if (at < 0) stages.push({ key: progress.key, label: progress.label, state: "stop" });
   return <Arrows stages={stages} />;
 }

@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { rowAuditSkipped } from "./audit-context";
 
 const AUDITED = new Set([
-  "RFQ", "Quotation", "SalesOrder", "Delivery", "Invoice", "Payment",
+  "RFQ", "Quotation", "SalesOrder", "Delivery", "WorkHandover", "Invoice", "Payment",
   "PurchaseRequest", "PurchaseOrder", "GoodsReceipt", "Bill",
   "Customer", "Supplier", "Product", "Project", "WorkOrder", "Employee",
   "Warehouse", "Approval", "Attachment", "UserMembership", "PriceInquiry",

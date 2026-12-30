@@ -46,6 +46,10 @@ const DELIVERIES: NavLink = {
   label: "Delivery orders", href: "/sales/delivery", find: "pengiriman surat jalan goods issue gi",
   create: { label: "New Delivery order", href: "/sales/delivery/new", area: ["warehouse"] },
 };
+const HANDOVERS: NavLink = {
+  label: "BASTP", href: "/sales/handovers", find: "berita acara serah terima hasil pekerjaan jasa bast handover service",
+  create: { label: "New BASTP", href: "/sales/handovers/new", area: ["sales", "operational"] },
+};
 const INVOICES: NavLink = {
   label: "Invoices", href: "/finance/invoices", find: "tagihan pelanggan faktur",
   create: { label: "New invoice", href: "/finance/invoices/new", area: ["sales", "finance"] },
@@ -82,6 +86,7 @@ export const APPS: AppEntry[] = [
         items: [
           { label: "Sales Orders", href: "/sales/orders", find: "so pesanan po pelanggan", create: { label: "New Sales Order", href: "/sales/orders/new", area: ["sales"] } },
           DELIVERIES,
+          HANDOVERS,
           INVOICES,
         ],
       },
@@ -139,6 +144,7 @@ export const APPS: AppEntry[] = [
       { label: "Projects", href: "/operational/projects", find: "project fabrikasi", create: { label: "New project", href: "/operational/projects/new", area: ["operational"] } },
       { label: "Work orders", href: "/operational/work-orders", find: "work order perintah kerja", create: { label: "New work order", href: "/operational/work-orders/new", area: ["operational"] } },
       { label: "BOMs", href: "/operational/boms", find: "bill of material kebutuhan", create: { label: "New BOM", href: "/operational/boms/new", area: ["operational"] } },
+      HANDOVERS,
       PRODUCTS,
     ],
   },

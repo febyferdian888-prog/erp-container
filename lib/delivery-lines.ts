@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { jumlah } from "./format";
+import { loadServiceWork } from "./service-work";
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -25,6 +26,7 @@ export async function deliveryLines(db: Db, delivery: { id?: string; companyId: 
   });
   if (!so || so.status === "cancelled") throw new DeliveryLineError("This Sales Order was cancelled or deleted.");
   if (so.flow !== null && so.status === "draft") throw new DeliveryLineError(`Sales Order ${so.soNumber} is still a draft. Sales confirms it first.`);
+  if ((await loadServiceWork(db, [delivery.soId])).size) throw new DeliveryLineError(`Sales Order ${so.soNumber} holds services only, so nothing is shipped. Create a BASTP for it instead.`);
 
   const lines = (typed ?? []).filter((l) => Number(l.quantity) > 0);
   if (!lines.length) throw new DeliveryLineError("Enter the quantity of at least one item.");

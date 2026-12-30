@@ -45,6 +45,7 @@ const progress: StatusSource<SalesOrder> = {
     { key: "partial_delivery", label: "Partly shipped", tone: "warning" },
     { key: "delivery_debt", label: "Back orders", tone: "warning" },
     { key: "waiting_delivery", label: "Awaiting delivery", tone: "warning" },
+    { key: "waiting_handover", label: "Awaiting BASTP", tone: "info" },
     { key: "waiting_signature", label: "Awaiting signature", tone: "warning" },
     { key: "waiting_invoice", label: "Awaiting invoice", tone: "info" },
     { key: "done", label: "Completed", tone: "success" },

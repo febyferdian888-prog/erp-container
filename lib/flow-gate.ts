@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { RULES, type Lock, type RuleKey } from "./flow";
 import type { InvoiceKind } from "./billing";
 import { loadBilling } from "./order-billing";
+import { loadServiceWork } from "./service-work";
 import { ISSUED, loadOrderStock } from "./stock-check";
 import { counted, jumlah } from "./format";
 
@@ -45,10 +46,17 @@ export async function invoicingLock(db: Db, soId: string | null | undefined, kin
   return so?.billing === "cbd" ? null : signedLock(db, soId);
 }
 
-/** Everything on the order is with the customer, and signed for. */
+/** Everything on the order is with the customer, and signed for: goods on delivery orders, services on a BASTP. */
 export async function signedLock(db: Db, soId: string) {
   const so = await db.salesOrder.findUnique({ where: { id: soId }, select: { id: true, flow: true, items: { select: { quantity: true } } } });
   if (!so || so.flow === null) return null;
+  const work = (await loadServiceWork(db, [soId])).get(soId);
+  if (work) {
+    if (work.handover?.status === "signed") return null;
+    return excepted(db, lock("order.delivery", soId, work.handover
+      ? `The customer has not signed BASTP ${work.handover.number} yet. Record who signed it first, then make the invoice.`
+      : "This order holds services only, so there is no delivery order. The invoice follows once the customer has signed the BASTP."));
+  }
   const open = await db.delivery.findMany({ where: { soId, deletedAt: null, status: { notIn: ["cancelled", "accepted"] } }, select: { deliveryNumber: true }, orderBy: { deliveryNumber: "asc" } });
   const sent = await db.deliveryItem.aggregate({ _sum: { quantity: true }, where: { delivery: { ...ISSUED, soId } } });
   const left = so.items.reduce((sum, i) => sum + Number(i.quantity), 0) - Number(sent._sum.quantity ?? 0);

@@ -248,7 +248,7 @@ function Sheet({ record, order, stock, place }: { record?: Delivery; order?: Ord
       <Section fields>
         {!record && (
           <Field label="Sales Order" required hint="Items still to deliver are copied automatically.">
-            <OrderPicker value={draft.soId} onChange={(soId) => void chooseOrder(soId)} only={(o) => ["confirmed", "partially_delivered"].includes(o.status)} />
+            <OrderPicker value={draft.soId} onChange={(soId) => void chooseOrder(soId)} only={(o) => !o.progress?.service && ["confirmed", "partially_delivered"].includes(o.status)} />
           </Field>
         )}
         {record?.salesOrder && <Value label="Sales Order"><Link className="link" href={`/supply-chain/sales-orders/${record.soId}`}>{record.salesOrder.soNumber}</Link></Value>}

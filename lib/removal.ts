@@ -27,6 +27,8 @@ export const REMOVAL = {
     "The order disappears from the list, the sales reports, and the procurement queue. This cannot be undone."),
   Delivery: rule<{ deliveryNumber: string }>(["warehouse"], "/api/deliveries", (d) => `delivery order ${d.deliveryNumber}`,
     "Items on this delivery order count as undelivered again on their Sales Order."),
+  WorkHandover: rule<{ number: string }>(["sales", "operational"], "/api/handovers", (h) => `BASTP ${h.number}`,
+    "Its Sales Order waits for a new BASTP before it can be invoiced. This number is not used again."),
 
   Invoice: rule<{ invoiceNumber: string }>(["sales", "finance"], "/api/invoices", (i) => `invoice ${i.invoiceNumber}`,
     "The receivable and journal of this invoice are deleted too. If the invoice is wrong but has already been sent to the customer, changing its status to Cancelled is safer."),

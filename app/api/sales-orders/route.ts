@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { nextNumber, withNextNumber } from "@/lib/document-number";
+import { spmkOf } from "@/lib/service-work";
 import { dpOf, isBilling } from "@/lib/billing";
 import { FLOW } from "@/lib/flow";
 import { guard, canSeeSalesPrices } from "@/lib/rbac";
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
         soNumber: await nextNumber(prisma, "SO", companyId),
         flow: FLOW,
         ...(isBilling(body.billing) ? { billing: body.billing, dpPercent: dpOf(body) } : {}),
+        ...spmkOf(body),
         deliveryDate: deliveryDate ? new Date(deliveryDate) : null,
         notes,
         createdBy: session.user.email,

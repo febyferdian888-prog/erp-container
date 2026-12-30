@@ -41,6 +41,7 @@ export async function GET() {
           customer: { select: { id: true, name: true } },
           items: { select: { subtotal: true } },
           deliveries: { where: { deletedAt: null, status: { not: "cancelled" } }, select: { id: true } },
+          handovers: { where: { deletedAt: null, status: "signed" }, select: { id: true } },
         },
       }),
       prisma.invoice.findMany({
@@ -86,11 +87,12 @@ export async function GET() {
     const offered = quotations.filter((q) => q.status !== "draft" && q.status !== "cancelled");
     const bill = new Map(activeSo.map((s) => [s.id, billedOf(s.billing, s.items, invoices.filter((i) => i.soId === s.id))]));
     const paidInvoices = issued.filter((i) => Number(i.paidAmount) >= Number(i.grandTotal) && Number(i.grandTotal) > 0);
+    const handedOver = (s: (typeof activeSo)[number]) => s.deliveries.length > 0 || s.handovers.length > 0;
     const funnel = [
       { key: "rfq", label: "RFQs received", count: rfqs.length, value: null as number | null },
       { key: "quotation", label: "Quotations sent", count: offered.length, value: offered.reduce((s, q) => s + sum(q.items), 0) },
       { key: "so", label: "Sales Orders", count: activeSo.length, value: activeSo.reduce((s, o) => s + soValue(o), 0) },
-      { key: "delivered", label: "Sales Orders delivered", count: activeSo.filter((s) => s.deliveries.length > 0).length, value: activeSo.filter((s) => s.deliveries.length > 0).reduce((s, o) => s + soValue(o), 0) },
+      { key: "delivered", label: "Sales Orders delivered", count: activeSo.filter(handedOver).length, value: activeSo.filter(handedOver).reduce((s, o) => s + soValue(o), 0) },
       { key: "invoiced", label: "Invoices issued", count: issued.length, value: issued.reduce((s, i) => s + Number(i.totalAmount), 0) },
       { key: "paid", label: "Invoices paid", count: paidInvoices.length, value: paidInvoices.reduce((s, i) => s + Number(i.totalAmount), 0) },
     ];
@@ -119,10 +121,10 @@ export async function GET() {
       .sort((a, b) => a.requestDate.getTime() - b.requestDate.getTime())
       .map((r) => ({ id: r.id, number: r.number, customer: r.customer.name, date: r.requestDate }));
     const notDelivered = activeSo
-      .filter((s) => s.deliveries.length === 0 && !closed(s.id))
+      .filter((s) => !handedOver(s) && !closed(s.id))
       .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: soValue(s), date: s.poDate }));
     const notInvoiced = activeSo
-      .filter((s) => s.deliveries.length > 0 && !bill.get(s.id)!.closed && !closed(s.id))
+      .filter((s) => handedOver(s) && !bill.get(s.id)!.closed && !closed(s.id))
       .map((s) => ({ id: s.id, soNumber: s.soNumber, poNumber: s.poNumber, customer: s.customer.name, value: bill.get(s.id)!.left, date: s.poDate }));
 
     // ---- Aging (piutang dan utang) ----

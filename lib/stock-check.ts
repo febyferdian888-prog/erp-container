@@ -72,11 +72,15 @@ export async function loadOrderStock(db: Db, companyId: string, soIds?: string[]
   });
   if (!found.length) return {};
   // A draft order has no claim on stock before the confirmed ones.
-  const orders = [...found.filter((o) => o.status !== "draft"), ...found.filter((o) => o.status === "draft")];
+  const sorted = [...found.filter((o) => o.status !== "draft"), ...found.filter((o) => o.status === "draft")];
+  const onHand = await onHandByPart(db, companyId, sorted.flatMap((o) => o.items.map((i) => i.partNumber)));
+  // Nothing leaves the warehouse for an order of services only; its BASTP closes it (lib/service-work.ts).
+  const orders = sorted.filter((o) => !o.items.length || o.items.some((i) => onHand.get(key(i.partNumber)) !== Infinity));
+  if (!orders.length) return {};
   const ids = orders.map((o) => o.id);
   const lineIds = orders.flatMap((o) => o.items.map((i) => i.id));
 
-  const [shipped, bought, requested, waivers, onHand] = await Promise.all([
+  const [shipped, bought, requested, waivers] = await Promise.all([
     db.deliveryItem.findMany({ where: { delivery: { ...ISSUED, soId: { in: ids } } }, select: { soItemId: true, quantity: true } }),
     db.purchaseOrderItem.findMany({
       where: { soItemId: { in: lineIds }, purchaseOrder: { deletedAt: null, status: { not: "cancelled" } } },
@@ -87,7 +91,6 @@ export async function loadOrderStock(db: Db, companyId: string, soIds?: string[]
       select: { soItemId: true, quantity: true },
     }),
     db.stageException.findMany({ where: { referenceType: "SalesOrder", referenceId: { in: ids }, rule: "order.goods" }, select: { referenceId: true } }),
-    onHandByPart(db, companyId, orders.flatMap((o) => o.items.map((i) => i.partNumber))),
   ]);
 
   const sums = (rows: { soItemId: string | null }[], pick: (row: never) => unknown) => {

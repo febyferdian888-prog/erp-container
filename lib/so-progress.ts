@@ -2,6 +2,7 @@ import { loadSoCoverage } from "./so-procurement";
 import type { Prisma } from "@prisma/client";
 import { counted } from "@/lib/format";
 import { loadBilling } from "./order-billing";
+import { loadServiceWork, type Handover } from "./service-work";
 import { ISSUED, loadOrderStock, serviceCheck, type LineStock, type OrderStock } from "./stock-check";
 
 export type SoProgressTone = "slate" | "indigo" | "amber" | "blue" | "green" | "red";
@@ -10,6 +11,8 @@ export interface SoProgress {
   key: string;
   label: string;
   tone: SoProgressTone;
+  /** Services only: closed by a signed BASTP instead of a delivery order. */
+  service?: boolean;
 }
 
 export interface SoProgressFacts {
@@ -26,8 +29,19 @@ export interface SoProgressFacts {
   goods?: { ready: number; coming: number; short: number; shortItems: number };
   /** Goods billed ahead that still wait for this to be paid. */
   hold?: "invoice" | "down payment";
+  /** Set on orders of services only. */
+  work?: { handover: Pick<Handover, "status"> | null };
   /** The customer signed every delivery order that left. */
   signed?: boolean;
+}
+
+/** Services leave nothing to ship, so these orders follow the BASTP. */
+function deriveService(f: SoProgressFacts, handover: Pick<Handover, "status"> | null): SoProgress {
+  if (f.status === "draft") return { key: "draft", label: "Draft, not confirmed", tone: "slate" };
+  if (handover?.status === "signed") return f.hasInvoice ? { key: "done", label: "Completed", tone: "green" } : { key: "waiting_invoice", label: "Awaiting invoice", tone: "blue" };
+  if (handover) return { key: "waiting_signature", label: "Awaiting BASTP signature", tone: "amber" };
+  if (f.hold) return { key: "waiting_payment", label: f.hold === "invoice" ? "Awaiting payment" : "Awaiting down payment", tone: "amber" };
+  return { key: "waiting_handover", label: "Awaiting BASTP", tone: "indigo" };
 }
 
 /** Orders under the current process follow the goods: stock first, a request only for what is missing. */
@@ -54,6 +68,7 @@ export function deriveSoProgress(f: SoProgressFacts): SoProgress {
   // Closed by hand (e.g. non-PKP customer, no delivery note or invoice on record).
   if (f.status === "invoiced" && !f.hasInvoice && !f.hasDelivery) return { key: "done", label: "Complete (closed manually)", tone: "green" };
 
+  if (f.work) return deriveService(f, f.work.handover);
   if (f.goods) return deriveCurrent(f, f.goods);
 
   // An order for services only has nothing to put on a delivery order.
@@ -108,6 +123,7 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
     }),
   ]);
 
+  const work = await loadServiceWork(db, soIds);
   const isService = await serviceCheck(db, [...new Set(orders.map((o) => o.companyId))]);
   const current = orders.filter((o) => o.flow !== null);
   const stock: Record<string, OrderStock> = {};
@@ -126,7 +142,8 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
     const poStatuses = pos
       .filter((p) => p.soId === o.id || p.sources.some((s) => s.soId === o.id))
       .map((p) => p.status);
-    out[o.id] = deriveSoProgress({
+    const progress = deriveSoProgress({
+      work: work.get(o.id),
       status: o.status,
       procurementSkipped: !!o.procurementSkippedAt,
       orderedQty: o.items.filter((i) => !services.has(i.id)).reduce((s, i) => s + Number(i.quantity), 0),
@@ -140,6 +157,7 @@ export async function loadSoProgress(db: Db, soIds: string[]): Promise<Record<st
       signed: myDeliveries.every((d) => d.status === "accepted"),
       goods: o.flow !== null && lines ? { ready: sum(lines, (l) => l.ready), coming: sum(lines, (l) => l.coming), short: sum(lines, (l) => l.short), shortItems: lines.filter((l) => l.short > 0).length } : undefined,
     });
+    out[o.id] = work.has(o.id) ? { ...progress, service: true } : progress;
   }
   return out;
 }

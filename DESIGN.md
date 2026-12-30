@@ -50,7 +50,9 @@ Seluruh antarmuka dan PDF berbahasa Inggris (sejak 28 Des 2026). Jangan menambah
 | Permintaan harga | Price inquiry |
 | Hutang kirim | Back order |
 | SPK | Work order |
-| BAST | Handover |
+| BAST proyek | Handover |
+| BASTP pekerjaan jasa | BASTP |
+| Surat Perintah Mulai Kerja | SPMK |
 | Faktur pajak | Tax invoice |
 | Bukti potong | Withholding slip |
 | DPP | Tax base |
@@ -58,6 +60,8 @@ Seluruh antarmuka dan PDF berbahasa Inggris (sejak 28 Des 2026). Jangan menambah
 | Pengeluaran barang (GI) | Goods issue |
 | Retur atau klaim ke vendor | Vendor claim |
 | Izin lewat tahap terkunci | Exception |
+
+Pengecualian bahasa: surat BASTP dicetak dalam bahasa Indonesia karena ditandatangani pelanggan sebagai berita acara resmi.
 
 Tetap seperti aslinya: PPN, PPh 23, NPWP, DP, PIC, BOM, RFQ, Coretax, SPT Masa, e-Bupot. Angka memakai format Indonesia tanpa angka di belakang koma (Rp 1.526.532.785); kotak ringkasan menyingkat mulai 100 juta (Rp 1.527 mn). Nilai sen dari PPN tetap tersimpan di database, hanya tidak ditampilkan, tanggal berbentuk 28 Dec 2026. Tombol batal di dialog bernama "Go back", supaya tidak tertukar dengan membatalkan dokumen. Kata cari di menu dan judul kolom impor berbahasa Indonesia tetap dikenali.
 
@@ -70,6 +74,7 @@ Mengikuti "Proses Bisnis PT MDA Amanah Sejahtera" (29 Des 2026). Aturannya di `l
 | Konfirmasi Sales Order | Ada quotation |
 | Pengeluaran barang | Barang tersedia di gudang (proyek fabrikasi dan jasa bebas) |
 | Invoice | Semua barang terkirim dan surat jalan ditandatangani pelanggan (kecuali order yang ditagih di muka, lihat di bawah) |
+| Invoice pekerjaan jasa | BASTP ditandatangani pelanggan. Berlaku bila semua baris order bertipe Service; order campuran tetap memakai surat jalan |
 | Surat jalan order CBD atau ber-DP | Invoice CBD lunas, atau invoice DP lunas |
 | Pengiriman PO ke vendor | Ada Purchase Request; mulai Rp 10 juta juga perlu persetujuan Owner |
 | Penerimaan pembayaran | Pelanggan sudah mengonfirmasi invoice |
@@ -80,6 +85,7 @@ Mengikuti "Proses Bisnis PT MDA Amanah Sejahtera" (29 Des 2026). Aturannya di `l
 - Cara menagih dipilih di Sales Order (`billing`, hitungannya di `lib/billing.ts`): "After delivery" satu invoice setelah barang diterima; "Cash before delivery" satu invoice sebelum surat jalan; "Down payment and progress" beberapa invoice (DP, termin, pelunasan).
 - Invoice DP dan termin tidak boleh menghabiskan nilai order. Sisanya selalu lewat "Final invoice", yang memuat semua barang dikurangi invoice sebelumnya dan mengikuti aturan tanda tangan. PPN dihitung per invoice dari nilainya sendiri.
 - DP dan termin dicatat di akun 2300 Customer Deposits, lalu pindah ke pendapatan saat final invoice.
+- BASTP punya urutan nomor sendiri, 012/MDA-HO/BASTP/XII/2026 dan seterusnya. Satu order jasa punya satu BASTP aktif. SPMK dicatat di order, ikut tercetak di BASTP, dan tidak mengunci apa pun.
 - Barang yang ditolak saat diterima menjadi vendor claim dan tidak menambah stok.
 
 ## Potongan yang dipakai ulang

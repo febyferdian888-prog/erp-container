@@ -19,7 +19,7 @@ export interface Rule {
 export const RULES: Record<RuleKey, Rule> = {
   "order.quotation": { type: "SalesOrder", allows: "Confirm this Sales Order without a quotation" },
   "order.goods": { type: "SalesOrder", allows: "Issue goods for this order without stock or a goods receipt" },
-  "order.delivery": { type: "SalesOrder", allows: "Invoice this order before the customer has signed for all goods" },
+  "order.delivery": { type: "SalesOrder", allows: "Invoice this order before the customer has signed for the goods or the work" },
   "order.payment": { type: "SalesOrder", allows: "Ship this order before the customer has paid" },
   "po.request": { type: "PurchaseOrder", allows: "Send this PO without a Purchase Request" },
   "invoice.validation": { type: "Invoice", allows: "Record a payment before the customer has confirmed the invoice" },

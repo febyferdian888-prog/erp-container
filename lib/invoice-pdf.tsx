@@ -162,6 +162,7 @@ export interface InvoicePdfData {
   paymentMethod?: string | null;
   poNumber?: string | null;
   deliveryNumbers?: string[];
+  handoverNumber?: string | null;
   ppnPercent: number;
   totalAmount: number;
   taxAmount: number;
@@ -245,6 +246,7 @@ function MetaBlock({ data }: { data: InvoicePdfData }) {
   const refLines: string[] = [];
   if (data.poNumber) refLines.push(`PO reference: ${data.poNumber}`);
   if (data.deliveryNumbers && data.deliveryNumbers.length > 0) refLines.push(`Delivery order: ${data.deliveryNumbers.join(", ")}`);
+  if (data.handoverNumber) refLines.push(`BASTP: ${data.handoverNumber}`);
 
   return (
     <View>

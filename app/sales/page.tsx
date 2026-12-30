@@ -16,6 +16,8 @@ import { change, useRecords } from "@/lib/records";
 interface Good { description: string; quantity: number; unit: string | null }
 interface Quote { id: string; number: string; status: string; customerName: string; quotationDate: string; expiryDate: string; expired: boolean; ageDays: number; salesPic: string | null; nextFollowUpAt: string | null; followUpOverdue: boolean; value: number; items: Good[] }
 interface Shipment {
+  /** Services only: a BASTP closes it, not a delivery order. */
+  service: boolean;
   current: boolean;
   ready: boolean; id: string; soNumber: string; customerPoNumber: string; customerName: string; deliveryDate: string | null; late: boolean; stage: string; hasDelivery: boolean; debtAt: string | null; debtNote: string | null; lines: { description: string; partNumber: string | null; unit: string | null; ordered: number; delivered: number; remaining: number }[] }
 interface Billable {
@@ -78,7 +80,7 @@ export default function SalesDesk() {
         {tab === "delivery" && (
           <WorkList
             title="Items not yet with the customer"
-            note="What you see is the remaining quantity, less existing delivery orders."
+            note="What you see is the remaining quantity, less existing delivery orders. Services stay here until their BASTP is made."
             of={source(data?.delivery)}
             keyOf={(d) => d.id}
             search={shipmentText}
@@ -202,6 +204,7 @@ function ShipmentRow({ order: d, mayEdit }: { order: Shipment; mayEdit: boolean 
           {d.debtAt
             ? <ActButton variant="outline" act={clear}>Remove mark</ActButton>
             : d.hasDelivery && <ActButton variant="outline" act={owe}>Back order</ActButton>}
+          {d.service && <Button asChild size="sm" variant="soft"><Link href={`/sales/handovers/new?soId=${d.id}`}>Create BASTP</Link></Button>}
           {mayShip && (!d.current || d.ready) && <Button asChild size="sm" variant="soft"><Link href={`/sales/delivery/new?soId=${d.id}`}>Create delivery order</Link></Button>}
         </div>
       )}

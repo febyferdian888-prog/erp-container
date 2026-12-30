@@ -6,9 +6,9 @@ export type Billing = "delivery" | "cbd" | "staged";
 export type InvoiceKind = "full" | "dp" | "term" | "final";
 
 export const BILLING: Record<Billing, { label: string; note: string }> = {
-  delivery: { label: "After delivery", note: "One invoice once the customer has signed for all goods." },
+  delivery: { label: "After delivery", note: "One invoice once the customer has signed for all goods, or signed the BASTP for services." },
   cbd: { label: "Cash before delivery", note: "The invoice comes first. Goods leave after it is paid in full." },
-  staged: { label: "Down payment and progress", note: "Several invoices. The final one follows once the customer has signed for all goods." },
+  staged: { label: "Down payment and progress", note: "Several invoices. The final one follows once the customer has signed for all goods, or signed the BASTP for services." },
 };
 export const isBilling = (v: unknown): v is Billing => typeof v === "string" && v in BILLING;
 

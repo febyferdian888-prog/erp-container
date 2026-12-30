@@ -23,7 +23,7 @@ export async function GET(
       include: {
         company: true,
         customer: { include: { contacts: { where: { deletedAt: null }, orderBy: { isDefault: "desc" }, take: 1 } } },
-        salesOrder: { select: { poNumber: true } },
+        salesOrder: { select: { poNumber: true, handovers: { where: { deletedAt: null, status: "signed" }, select: { number: true } } } },
         deliveries: { where: { deletedAt: null }, select: { deliveryNumber: true } },
         items: { orderBy: { lineNumber: "asc" } },
       },
@@ -46,6 +46,7 @@ export async function GET(
       paymentTerms: invoice.paymentTerms,
       poNumber: invoice.salesOrder?.poNumber ?? null,
       deliveryNumbers: invoice.deliveries.map((d) => d.deliveryNumber),
+      handoverNumber: invoice.salesOrder?.handovers[0]?.number ?? null,
       ppnPercent: Number(invoice.ppnPercent),
       totalAmount: Number(invoice.totalAmount),
       taxAmount: Number(invoice.taxAmount),

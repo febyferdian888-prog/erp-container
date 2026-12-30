@@ -29,7 +29,7 @@ interface Order {
   status: string;
   notes: string | null;
   customer: { name: string };
-  progress: { key: string; label: string };
+  progress: { key: string; label: string; service?: boolean };
   items: { id: string; partNumber: string | null; description: string; quantity: string; unit: string | null; notes: string | null }[];
   purchaseOrders: VendorOrder[];
   poSources: { purchaseOrder: VendorOrder & { deletedAt: string | null } }[];

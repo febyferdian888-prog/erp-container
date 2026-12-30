@@ -47,15 +47,19 @@ interface Order {
   quotation: { id: string; number: string } | null;
   /** Null on orders from before the current process. */
   flow: number | null;
+  spmkNumber: string | null;
+  spmkDate: string | null;
   notes: string | null;
   items: Item[];
+  /** The BASTP that closes an order of services. */
+  handovers: { id: string; number: string; status: string }[];
   purchaseRequests: { id: string; requestNumber: string; status: string }[];
   deliveries: { status: string }[];
   billing: Billing;
   dpPercent: string | null;
   /** Left out for people who do not see selling prices. */
   invoices?: OrderInvoice[];
-  progress: { key: string; label: string };
+  progress: { key: string; label: string; service?: boolean };
 }
 
 interface OrderInvoice {
@@ -115,6 +119,9 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
   const mayBuy = useCanEdit(["purchasing"]);
   const mayBill = useCanEdit(["finance", "sales"]);
   const mayShip = useCanEdit(["warehouse"]);
+  const mayHandOver = useCanEdit(["sales", "operational"]);
+  const service = !!record?.progress.service;
+  const handover = record?.handovers[0];
   const old = !!record && record.flow === null;
   const planned = !record || record.status === "draft";
   const linking = !record || (!old && planned);
@@ -132,6 +139,8 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
       poNumber: o?.poNumber ?? "",
       poDate: isoDate(o?.poDate ?? new Date()),
       deliveryDate: o?.deliveryDate ? isoDate(o.deliveryDate) : "",
+      spmkNumber: o?.spmkNumber ?? "",
+      spmkDate: o?.spmkDate ? isoDate(o.spmkDate) : "",
       notes: o?.notes ?? "",
       billing: (o?.billing ?? "delivery") as Billing,
       dpPercent: Number(o?.dpPercent ?? 0),
@@ -171,7 +180,7 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
   const closeByHand = async () => {
     const yes = await ask({
       title: "Mark this order as complete?",
-      text: old ? "For non-PKP customers who have paid in full without a delivery order and invoice. The order goes straight to complete." : "For non-PKP customers who do not need an invoice. The goods are delivered and signed for, so the order goes straight to complete.",
+      text: old ? "For non-PKP customers who have paid in full without a delivery order and invoice. The order goes straight to complete." : "For non-PKP customers who do not need an invoice. The customer has signed for everything, so the order goes straight to complete.",
       confirm: "Mark as complete",
     });
     if (yes) act({ status: "invoiced" }, "Order marked as complete");
@@ -197,9 +206,10 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
       type="SalesOrder"
       files
       stages={record && <OrderSteps progress={record.progress} />}
-      notices={record && !old && !cancelled && <FlowNotes state={flow} ahead={!planned} only={planned ? ["order.quotation"] : advance ? ["order.payment", "order.goods"] : billed ? [] : ["order.goods"]} />}
+      notices={record && !old && !cancelled && <FlowNotes state={flow} ahead={!planned} only={planned ? ["order.quotation"] : service ? ["order.delivery"] : advance ? ["order.payment", "order.goods"] : billed ? [] : ["order.goods"]} />}
       follow={record && !cancelled && (
         <>
+          {service && !planned && (handover ? handover.status === "draft" && <Button asChild><Link href={`/sales/handovers/${handover.id}`}>Open BASTP</Link></Button> : mayHandOver && <Button asChild variant={mayInvoice ? "outline" : "default"}><Link href={`/sales/handovers/new?soId=${record.id}`}>Create BASTP</Link></Button>)}
           {!old && !planned && mayShip && ready && !held && <Button asChild><Link href={`/sales/delivery/new?soId=${record.id}`}>Create delivery order</Link></Button>}
           {mayInvoice && <Button asChild variant={next === "term" ? "outline" : "default"}><Link href={`/finance/invoices/new?soId=${record.id}${next === "full" ? "" : `&kind=${next}`}`}>{next === "full" ? "Create invoice" : `Create ${INVOICE_KIND[next].toLowerCase()}${next === "dp" ? " invoice" : ""}`}</Link></Button>}
           {old && !billed && mayBill && step !== "done" && <Button asChild variant={step === "waiting_invoice" ? "default" : "outline"}><Link href={`/finance/invoices/new?soId=${record.id}`}>Create invoice</Link></Button>}
@@ -207,7 +217,7 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
       )}
       actions={record && !cancelled && (
         <>
-          {!old && planned && <Button type="button" disabled={!!form.busy} onClick={() => act({ status: "confirmed" }, draft.billing === "cbd" ? "Order confirmed, the invoice can be made now" : "Order confirmed, Warehouse can check the stock")}>Confirm order</Button>}
+          {!old && planned && <Button type="button" disabled={!!form.busy} onClick={() => act({ status: "confirmed" }, draft.billing === "cbd" ? "Order confirmed, the invoice can be made now" : service ? "Order confirmed, make the BASTP once the work is finished" : "Order confirmed, Warehouse can check the stock")}>Confirm order</Button>}
           {buying && <Button asChild><Link href={`/supply-chain/purchase-orders/new?soId=${record.id}`}>Create vendor PO</Link></Button>}
           {old && !shipped && step !== "done" && <Button asChild variant={buying ? "outline" : "default"}><Link href={`/sales/delivery/new?soId=${record.id}`}>Create delivery order</Link></Button>}
         </>
@@ -237,6 +247,8 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
         <Field label="Customer PO" required hint={record ? undefined : "The PO file can be attached after saving."}><Input {...bind("poNumber")} placeholder="PO number from the customer" /></Field>
         <Field label="PO date" required><Input {...bind("poDate")} type="date" /></Field>
         <Field label="Requested arrival"><Input {...bind("deliveryDate")} type="date" /></Field>
+        {!old && <Field label="SPMK number" hint="For services: the customer's instruction to start the work."><Input {...bind("spmkNumber")} /></Field>}
+        {!old && <Field label="SPMK date"><Input {...bind("spmkDate")} type="date" /></Field>}
         {!old && (
           <Field label="Billing" required hint={billed ? "Fixed, because this order already has an invoice." : BILLING[draft.billing].note}>
             <Picker value={draft.billing} onChange={(billing) => billing && set({ billing: billing as Billing })} choices={Object.entries(BILLING).map(([value, b]) => ({ value, label: b.label }))} disabled={billed} />
@@ -257,6 +269,7 @@ function Sheet({ record, quotation }: { record?: Order; quotation?: Quotation })
           {billed && <Lines label="Invoices" lines={invoices} columns={INVOICES} />}
         </Section>
       )}
+      {handover && <Section title="BASTP"><p className="field-row"><Link className="link" href={`/sales/handovers/${handover.id}`}>{handover.number}</Link><StatusBadge kind="WorkHandover" status={handover.status} /></p></Section>}
       {record && !cancelled && <StockCheck id={record.id} stock={stock.data} />}
       {!!record?.purchaseRequests.length && <Section title="Purchase Requests"><ul className="picks">{record.purchaseRequests.map((r) => <li key={r.id} className="field-row"><Link className="link" href={`/supply-chain/purchase-requests/${r.id}`}>{r.requestNumber}</Link><StatusBadge kind="PurchaseRequest" status={r.status} /></li>)}</ul></Section>}
       <Section title="Note"><Textarea {...bind("notes")} rows={2} aria-label="Note" /></Section>

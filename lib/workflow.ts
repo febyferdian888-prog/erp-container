@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { computeInvoiceMoney, nextDocumentStatus } from "./invoice-money";
 import { billedOf, isAdvance } from "./billing";
+import { loadServiceWork } from "./service-work";
 import { ISSUED } from "./stock-check";
 
 type Tx = Prisma.TransactionClient;
@@ -29,8 +30,10 @@ export async function recalcSalesOrderStatus(tx: Tx, soId: string | null | undef
     _sum: { quantity: true },
     where: { delivery: { ...ISSUED, soId } },
   });
-  const deliveredQty = Number(delivered._sum.quantity || 0);
   const orderedQty = so.items.reduce((s, i) => s + Number(i.quantity), 0);
+  // A signed BASTP hands over all the work of an order of services at once.
+  const work = (await loadServiceWork(tx, [soId])).get(soId);
+  const deliveredQty = work ? (work.handover?.status === "signed" ? orderedQty : 0) : Number(delivered._sum.quantity || 0);
 
   // An order billed ahead still has goods to hand over after its invoice.
   const closed = billedOf(so.billing, so.items, invoices).closed && (!isAdvance(so.billing) || deliveredQty >= orderedQty);

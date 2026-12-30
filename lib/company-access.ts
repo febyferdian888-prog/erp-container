@@ -5,6 +5,7 @@ export type ReferenceType =
   | "Quotation"
   | "SalesOrder"
   | "Delivery"
+  | "WorkHandover"
   | "Invoice"
   | "Payment"
   | "PaymentReport"
@@ -24,6 +25,7 @@ export async function referenceCompanyId(db: Db, referenceType: string, referenc
     case "Quotation": return (await db.quotation.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;
     case "SalesOrder": return (await db.salesOrder.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;
     case "Delivery": return (await db.delivery.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;
+    case "WorkHandover": return (await db.workHandover.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;
     case "Invoice": return (await db.invoice.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;
     case "Payment": return (await db.payment.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;
     case "PaymentReport": return (await db.paymentReport.findUnique({ where: { id: referenceId }, select: { companyId: true } }))?.companyId ?? null;

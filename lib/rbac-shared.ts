@@ -59,6 +59,7 @@ const PAGE_RULES: { prefix: string; areas: Area[] | "any" }[] = [
   { prefix: "/reports/sales", areas: ["reports", "finance"] },
   { prefix: "/reports", areas: ["reports", "finance"] },
   { prefix: "/sales/delivery", areas: ["sales", "warehouse"] },
+  { prefix: "/sales/handovers", areas: ["sales", "operational"] },
   { prefix: "/sales", areas: ["sales"] },
   { prefix: "/warehouse", areas: ["warehouse"] },
   { prefix: "/supply-chain/bills", areas: ["finance", "purchasing"] },
